@@ -94,6 +94,45 @@ _WEB_PATTERNS = (
 )
 
 
+_CLOSE = r"(?:fecha|feche|fechar|fecho|encerra|encerre)"
+_CLOSE_TAB = re.compile(
+    rf"^{_CLOSE}\s+(?:essa |esta |a |uma )?(?:aba|guia)(?:\s+(?:do|da|de|dos|das|que tem|com|com o|com a)\s+(?P<q>.+?))?$"
+)
+_CLOSE_THING = re.compile(rf"^{_CLOSE}\s+(?:o |a |os |as )?(?P<q>.+)$")
+
+
+def parse_close(text: str) -> Optional[tuple]:
+    """Return ``("tab"|"app", query, browser)`` for close requests, else None."""
+    from ..utils.web_open import APP_URIS, SITES
+    from ..utils.windows_pc import APP_ALIASES, BROWSER_ALIASES
+
+    t = strip_addressing(text)
+    if not t or len(t) > 100 or not re.match(rf"^{_CLOSE}\b", t):
+        return None
+    browser = None
+    m = _BROWSER_SUFFIX.search(t)
+    if m:
+        name = m.group(1)
+        browser = None if name == "navegador" else name.replace("google ", "").replace("microsoft ", "")
+        t = t[: m.start()].strip()
+    tab = _CLOSE_TAB.match(t)
+    if tab:
+        return ("tab", (tab.group("q") or "").strip(), browser)
+    thing = _CLOSE_THING.match(t)
+    if not thing:
+        return None
+    name = thing.group("q").strip()
+    if re.fullmatch(r"you ?tu?be?|yo ?tu?be?", name):
+        return ("tab", "youtube", browser)  # a site, even though volume maps it to the browser
+    if name in APP_URIS or name in BROWSER_ALIASES:
+        return ("app", name, None)
+    if name in SITES:
+        return ("tab", name, browser)
+    if name in APP_ALIASES:
+        return ("app", name, None)
+    return None
+
+
 def parse_web(text: str) -> Optional[tuple]:
     """Return ``(kind, query, browser)`` for open/search requests, else None."""
     from ..utils.web_open import site_url
@@ -190,6 +229,24 @@ def original_words(text: str, normalised_tail: str) -> str:
 def try_quick_command(text: str, cfg, *, backend=None,
                       client_factory: Optional[Callable] = None) -> Optional[str]:
     """Run a recognised music or web command; returns the reply, or None to use the LLM."""
+    close = parse_close(text)
+    if close is not None:
+        from ..utils.windows_pc import PcControlError, get_pc_backend
+
+        what, query, browser = close
+        debug_log(f"quick close command: {what}", "reply")
+        pc = backend or get_pc_backend()
+        try:
+            if what == "app":
+                count = pc.close_app(query)
+                return (f"Fechei o {query.title()}." if count
+                        else f"O {query.title()} não está aberto.")
+            closed = pc.close_tab(query or None, browser)
+        except PcControlError as exc:
+            return str(exc)
+        if closed:
+            return f"Fechei a aba “{closed.rsplit(' - ', 1)[0]}”."
+        return f"Não achei nenhuma aba de {query} aberta." if query else "Não achei aba pra fechar."
     web = parse_web(text)
     if web is not None:
         from ..utils.web_open import open_target

@@ -100,6 +100,12 @@ class PcBackend:
     def foreground_is_fullscreen(self) -> bool:
         return False
 
+    def close_tab(self, query: Optional[str], browser: Optional[str] = None) -> Optional[str]:
+        raise PcControlError("Fechar abas só funciona no Windows.")
+
+    def close_app(self, name: str) -> int:
+        raise PcControlError("Fechar programas só funciona no Windows.")
+
     def open_url(self, url: str, browser: Optional[str] = None) -> bool:
         """Open a web page, in ``browser`` when it is installed."""
         try:
@@ -129,6 +135,54 @@ BROWSER_ALIASES = {
     "chrome": "chrome", "google chrome": "chrome", "edge": "edge", "microsoft edge": "edge",
     "firefox": "firefox", "opera": "opera", "opera gx": "opera", "brave": "brave",
 }
+
+
+# Window-title endings of each browser (Edge uses a zero-width space).
+BROWSER_TITLE_SUFFIXES = {
+    "chrome": (" - Google Chrome",),
+    "edge": (" - Microsoft\u200b Edge", " - Microsoft Edge"),
+    "firefox": (" — Mozilla Firefox", " - Mozilla Firefox"),
+    "opera": (" - Opera",),
+    "brave": (" - Brave",),
+}
+
+
+def browser_of_title(title: str) -> Optional[str]:
+    for key, endings in BROWSER_TITLE_SUFFIXES.items():
+        if any(title.endswith(end) for end in endings):
+            return key
+    return None
+
+
+def title_matches(title: str, query: Optional[str]) -> bool:
+    if not query:
+        return True
+    words = normalise_name(query).split()
+    plain = normalise_name(title)
+    return all(word in plain for word in words)
+
+
+def cycle_and_close(get_title, next_tab, close_current, query: Optional[str],
+                    max_tabs: int = 40) -> Optional[str]:
+    """Walk the tabs of one browser window and close the first that matches.
+
+    Only the active tab's title is visible, so the window is cycled with
+    Ctrl+Tab until a title matches or the first title comes back around.
+    Returns the closed tab's title.
+    """
+    first = get_title()
+    if title_matches(first, query):
+        close_current()
+        return first
+    for _ in range(max_tabs):
+        next_tab()
+        title = get_title()
+        if title == first:
+            return None
+        if title_matches(title, query):
+            close_current()
+            return title
+    return None
 
 
 def find_browser(name: str) -> Optional[str]:
@@ -264,6 +318,110 @@ class WindowsPcBackend(PcBackend):
             return True
         except OSError:
             return False
+
+    # ── windows: tabs and programs ───────────────────────────────────
+    def _top_windows(self):
+        """Visible top-level windows as (hwnd, title, pid), front to back."""
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _enum(hwnd, _lparam):
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    pid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    found.append((hwnd, buf.value, pid.value))
+            return True
+
+        user32.EnumWindows(_enum, 0)
+        return found
+
+    @staticmethod
+    def _window_title(hwnd) -> str:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        length = user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value
+
+    @staticmethod
+    def _focus(hwnd) -> None:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        user32.keybd_event(0x12, 0, 0, 0)  # Alt tap lets this process move focus
+        user32.keybd_event(0x12, 0, _KEYEVENTF_KEYUP, 0)
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)
+        user32.SetForegroundWindow(hwnd)
+
+    @staticmethod
+    def _chord(*keys: int) -> None:
+        import ctypes
+        import time
+
+        user32 = ctypes.windll.user32
+        for key in keys:
+            user32.keybd_event(key, 0, 0, 0)
+        for key in reversed(keys):
+            user32.keybd_event(key, 0, _KEYEVENTF_KEYUP, 0)
+        time.sleep(0.16)
+
+    def close_tab(self, query: Optional[str], browser: Optional[str] = None) -> Optional[str]:
+        """Close the first browser tab whose title matches ``query``.
+
+        Without a query the active tab of the front browser window closes.
+        """
+        wanted = BROWSER_ALIASES.get(normalise_name(browser)) if browser else None
+        windows = [(h, t) for h, t, _p in self._top_windows()
+                   if browser_of_title(t) and (wanted is None or browser_of_title(t) == wanted)]
+        if not windows:
+            raise PcControlError("Não achei nenhuma janela de navegador aberta.")
+        for hwnd, title in windows:  # an active tab that already matches wins
+            if query and title_matches(title, query):
+                self._focus(hwnd)
+                self._chord(0x11, 0x57)  # Ctrl+W
+                return title
+        for hwnd, _title in windows:
+            self._focus(hwnd)
+            closed = cycle_and_close(
+                lambda h=hwnd: self._window_title(h),
+                lambda: self._chord(0x11, 0x09),  # Ctrl+Tab
+                lambda: self._chord(0x11, 0x57),  # Ctrl+W
+                query,
+            )
+            if closed:
+                return closed
+            if not query:
+                break
+        return None
+
+    def close_app(self, name: str) -> int:
+        """Ask every window of a program to close (like clicking its X)."""
+        import ctypes
+        import psutil
+
+        stem = resolve_app_stem(name)
+        names = {}
+        for proc in psutil.process_iter(["pid", "name"]):
+            names[proc.info["pid"]] = normalise_name(proc.info.get("name") or "")
+        user32 = ctypes.windll.user32
+        closed = 0
+        for hwnd, _title, pid in self._top_windows():
+            exe = names.get(pid, "")
+            if exe and stem in exe:
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+                closed += 1
+        return closed
 
     # ── fullscreen detection ─────────────────────────────────────────
     def foreground_is_fullscreen(self) -> bool:

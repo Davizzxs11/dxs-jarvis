@@ -198,3 +198,22 @@ def sync_groq_models(cfg: Any, list_models: Optional[Callable[[], list]] = None,
         return None
     print(f"🔁 Groq: usando {chosen['llm_chat_model']} (rápido: {chosen['fast_model']})", flush=True)
     return chosen
+
+
+# ── replies shown in the desktop notch ──────────────────────────────────
+DXS_SAY_PREFIX = "__DXS_SAY__:"
+
+
+def announce_reply(heard: str, reply: str) -> None:
+    """Tell the desktop what was heard and answered by voice (one stdout line).
+
+    The desktop shows it in the notch as a live activity. Text is the
+    already redacted query and the spoken reply.
+    """
+    import json
+
+    try:
+        print(DXS_SAY_PREFIX + json.dumps({"heard": heard, "reply": reply}, ensure_ascii=False),
+              flush=True)
+    except Exception:
+        pass

@@ -21,7 +21,7 @@ from .builtin.time_tool import TimeTool
 from .builtin.stop import StopTool
 from .builtin.tool_search import ToolSearchTool
 from .builtin.pc_control import (
-    MediaControlTool, OpenWebTool, ReminderTool, VolumeTool, WhatsAppTool,
+    CloseWindowTool, MediaControlTool, OpenWebTool, ReminderTool, VolumeTool, WhatsAppTool,
 )
 from .types import ToolExecutionResult
 from ..config import Settings
@@ -47,6 +47,7 @@ BUILTIN_TOOLS = {
     # DXS edition: this PC's music, volume, WhatsApp and reminders
     "mediaControl": MediaControlTool(),
     "openWeb": OpenWebTool(),
+    "closeWindow": CloseWindowTool(),
     "setVolume": VolumeTool(),
     "sendWhatsApp": WhatsAppTool(),
     "reminder": ReminderTool(),

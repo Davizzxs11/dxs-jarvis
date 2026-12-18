@@ -246,6 +246,30 @@ class SpotifyClient:
                 best, best_score = hit, score
         return best if best_score >= _OWN_PLAYLIST_MIN_SCORE else None
 
+    def currently_playing(self) -> Optional[dict]:
+        """What plays now: title, artist, art_url, progress_ms, duration_ms, is_playing."""
+        resp = self._call("GET", "/me/player/currently-playing")
+        if resp.status_code == 204 or resp.status_code != 200:
+            return None
+        data = resp.json() or {}
+        item = data.get("item") or {}
+        if not isinstance(item, dict) or not item.get("name"):
+            return None
+        images = (item.get("album") or {}).get("images") or []
+        images = [i for i in images if isinstance(i, dict) and i.get("url")]
+        art = None
+        if images:
+            fitting = [i for i in images if (i.get("width") or 0) >= 64]
+            art = (min(fitting, key=lambda i: i.get("width") or 0) if fitting else images[-1])["url"]
+        return {
+            "title": item.get("name", ""),
+            "artist": ", ".join(a.get("name", "") for a in item.get("artists") or [] if isinstance(a, dict)),
+            "art_url": art,
+            "progress_ms": int(data.get("progress_ms") or 0),
+            "duration_ms": int(item.get("duration_ms") or 0),
+            "is_playing": bool(data.get("is_playing")),
+        }
+
     def devices(self) -> List[dict]:
         resp = self._call("GET", "/me/player/devices")
         if resp.status_code != 200:

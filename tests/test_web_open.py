@@ -108,3 +108,107 @@ def test_apps_open_as_apps_unless_a_browser_is_named():
     opened.clear()
     open_target("site", "discord", "chrome", lambda url, b: opened.append(url) or True)
     assert opened == ["https://discord.com/app"]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("feche a aba do youtube", ("tab", "youtube", None)),
+    ("fecha a aba do youtube no chrome", ("tab", "youtube", "chrome")),
+    ("fecha essa aba", ("tab", "", None)),
+    ("fecha o youtube", ("tab", "youtube", None)),
+    ("fecha o instagram", ("tab", "instagram", None)),
+    ("fecha o discord", ("app", "discord", None)),
+    ("fecha o chrome", ("app", "chrome", None)),
+    ("fecha a conta do bar", None),
+])
+def test_parse_close(text, expected):
+    from jarvis.reply.quick_commands import parse_close
+
+    assert parse_close(text) == expected
+
+
+def test_cycle_finds_the_tab_and_closes_it():
+    from jarvis.utils.windows_pc import cycle_and_close
+
+    tabs = ["Gmail - Google Chrome", "Receita de bolo - YouTube - Google Chrome", "GitHub - Google Chrome"]
+    state = {"i": 0, "closed": None}
+
+    def title():
+        return tabs[state["i"]]
+
+    def next_tab():
+        state["i"] = (state["i"] + 1) % len(tabs)
+
+    def close():
+        state["closed"] = tabs[state["i"]]
+
+    assert cycle_and_close(title, next_tab, close, "youtube") == tabs[1]
+    assert state["closed"] == tabs[1]
+
+
+def test_cycle_stops_after_one_full_round():
+    from jarvis.utils.windows_pc import cycle_and_close
+
+    tabs = ["A - Google Chrome", "B - Google Chrome"]
+    state = {"i": 0, "steps": 0}
+
+    def next_tab():
+        state["i"] = (state["i"] + 1) % 2
+        state["steps"] += 1
+
+    closed = []
+    assert cycle_and_close(lambda: tabs[state["i"]], next_tab, lambda: closed.append(1), "youtube") is None
+    assert closed == [] and state["steps"] == 2
+
+
+def test_close_quick_command_reports_the_tab():
+    from jarvis.reply.quick_commands import try_quick_command
+
+    class Fake(PcBackend):
+        def close_tab(self, query, browser=None):
+            return "Receita de bolo - YouTube - Google Chrome"
+
+    reply = try_quick_command("feche a aba do youtube", SimpleNamespace(), backend=Fake(),
+                              client_factory=lambda: None)
+    assert reply.startswith("Fechei a aba") and "Receita de bolo - YouTube" in reply
+
+
+def test_browser_titles_are_recognised():
+    from jarvis.utils.windows_pc import browser_of_title
+
+    assert browser_of_title("Vídeo - YouTube - Google Chrome") == "chrome"
+    assert browser_of_title("Página - Microsoft\u200b Edge") == "edge"
+    assert browser_of_title("Spotify Premium") is None
+
+
+def test_listen_now_opens_a_longer_follow_up_window(monkeypatch):
+    from jarvis import daemon
+
+    scheduled = []
+
+    class Manager:
+        hot_window_seconds = 3.0
+
+        def schedule_hot_window_activation(self, debug):
+            scheduled.append(self.hot_window_seconds)
+
+    class Voice:
+        _should_stop = False
+        state_manager = Manager()
+        cfg = SimpleNamespace(voice_debug=False)
+
+        def is_alive(self):
+            return True
+
+    monkeypatch.setattr(daemon, "_global_voice_listener", Voice())
+    monkeypatch.setattr(daemon, "_global_stop_requested", False)
+    assert daemon.handle_dxs_listen_stdin_line(daemon.DXS_LISTEN_IPC_PREFIX)
+    assert scheduled == [daemon.DXS_LISTEN_SECONDS]
+    assert not daemon.handle_dxs_listen_stdin_line("__OTHER__")
+
+
+def test_voice_replies_are_announced_for_the_island(capsys):
+    from jarvis.dxs import DXS_SAY_PREFIX, announce_reply
+
+    announce_reply("toca matue", "Tocando.")
+    line = capsys.readouterr().out.strip()
+    assert line.startswith(DXS_SAY_PREFIX) and "Tocando." in line

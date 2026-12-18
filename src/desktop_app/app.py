@@ -122,7 +122,9 @@ def _should_emit_as_log(line: str) -> bool:
     from jarvis.daemon import CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX
 
     from jarvis.tasks import TASK_EVENT_PREFIX
-    return not line.startswith((CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX, TASK_EVENT_PREFIX))
+    from jarvis.dxs import DXS_SAY_PREFIX
+    return not line.startswith((CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX, TASK_EVENT_PREFIX,
+                                DXS_SAY_PREFIX))
 
 
 def _background_tasks_enabled() -> bool:
@@ -1164,6 +1166,7 @@ class LogSignals(QObject):
     new_log = pyqtSignal(str)
     voice_status = pyqtSignal(object, str)
     task_event = pyqtSignal(str)
+    dxs_say = pyqtSignal(str)
 
     def dispatch_output(self, line: str) -> None:
         """Separate task protocol frames from user-facing activity lines."""
@@ -1821,6 +1824,7 @@ class JarvisSystemTray:
         self.log_signals = LogSignals()
         self.log_signals.new_log.connect(self.log_viewer.append_log)
         self.log_signals.voice_status.connect(self._on_voice_pause_status)
+        self.log_signals.dxs_say.connect(self._on_dxs_say)
 
         # Create memory viewer window (hidden by default)
         self.memory_viewer = MemoryViewerWindow()
@@ -2364,9 +2368,90 @@ class JarvisSystemTray:
                     hide_in_fullscreen=cfg.notch_hide_in_fullscreen,
                     reminder_watcher=self.reminder_watcher,
                 )
+                self._wire_island(self.notch_window)
         except Exception as e:
             debug_log(f"notch unavailable: {type(e).__name__}: {e}", "desktop")
             self.notch_window = None
+
+    # ── island conversation ──────────────────────────────────────────
+    def _wire_island(self, notch) -> None:
+        """Typing and the microphone in the island go through the shared chat."""
+        notch.submit_fn = self._island_submit
+        notch.listen_fn = self._island_listen
+        self._island_query: Optional[str] = None
+        self._start_island_hotkey()
+
+    def _ensure_chat_window(self):
+        if self.chat_window is None:
+            from desktop_app.chat_window import ChatWindow
+            self.chat_window = ChatWindow(
+                submit_fn=self._chat_submit_fn,
+                daemon_available=self.is_listening,
+                cancel_fn=getattr(self, "_chat_cancel_fn", None),
+                control_fn=getattr(self, "_chat_control_fn", None),
+            )
+        if not getattr(self.chat_window, "_island_wired", False):
+            self.chat_window.signals.completed.connect(self._on_chat_reply_for_island)
+            self.chat_window.signals.busy.connect(self._on_chat_busy_for_island)
+            self.chat_window._island_wired = True
+        return self.chat_window
+
+    def _island_submit(self, text: str) -> None:
+        notch = getattr(self, "notch_window", None)
+        if not self.is_listening:
+            if notch is not None:
+                notch.show_reply(text, "O Jarvis ainda está iniciando. Tente de novo em instantes.")
+            return
+        chat = self._ensure_chat_window()
+        chat._submit_fn = self._chat_submit_fn
+        self._island_query = text
+        chat._send_text(text)
+
+    def _on_chat_reply_for_island(self, reply) -> None:
+        notch = getattr(self, "notch_window", None)
+        query, self._island_query = getattr(self, "_island_query", None), None
+        if notch is None or not reply:
+            return
+        chat_visible = self.chat_window is not None and self.chat_window.isVisible()
+        if query is not None or not chat_visible:
+            notch.show_reply(query or "", str(reply))
+
+    def _on_chat_busy_for_island(self) -> None:
+        notch = getattr(self, "notch_window", None)
+        if notch is not None and getattr(self, "_island_query", None) is not None:
+            notch.show_reply(self._island_query, "Ainda estou respondendo outra coisa, um segundinho.")
+            self._island_query = None
+
+    def _island_listen(self) -> None:
+        """Microphone button: listen now, without the wake word."""
+        from jarvis.daemon import DXS_LISTEN_IPC_PREFIX
+        process = self.daemon_process
+        if process is None or process.stdin is None:
+            if self.notch_window is not None:
+                self.notch_window.show_reply("", "O Jarvis ainda está iniciando.")
+            return
+        try:
+            process.stdin.write(DXS_LISTEN_IPC_PREFIX + "\n")
+            process.stdin.flush()
+        except Exception as exc:
+            debug_log(f"listen-now request failed: {exc}", "desktop")
+
+    def _start_island_hotkey(self) -> None:
+        """Ctrl+Alt+J opens the island ready to type, from anywhere."""
+        from PyQt6.QtCore import QObject, pyqtSignal
+
+        class _Bridge(QObject):
+            fired = pyqtSignal()
+
+        self._island_bridge = _Bridge()
+        self._island_bridge.fired.connect(lambda: self.notch_window and self.notch_window.open_composer())
+        try:
+            from pynput import keyboard
+            self._island_hotkey = keyboard.GlobalHotKeys({"<ctrl>+<alt>+j": self._island_bridge.fired.emit})
+            self._island_hotkey.daemon = True
+            self._island_hotkey.start()
+        except Exception as exc:
+            debug_log(f"island hotkey unavailable: {type(exc).__name__}", "desktop")
 
     def show_notch(self) -> None:
         """Show the DXS notch (creating it if it was disabled at launch)."""
@@ -2381,11 +2466,24 @@ class JarvisSystemTray:
             self.notch_window = NotchWindow(accent=accent, hide_in_fullscreen=hide_fs,
                                             reminder_watcher=self.reminder_watcher)
             self.notch_window.set_tray_menu(self.menu)
+            self._wire_island(self.notch_window)
         self.notch_window.show()
 
     def show_spotify_connect(self) -> None:
         from desktop_app.spotify_connect import SpotifyConnectDialog
         SpotifyConnectDialog().exec()
+
+    def _on_dxs_say(self, line: str) -> None:
+        """Show a spoken exchange in the notch (live activity)."""
+        import json
+        from jarvis.dxs import DXS_SAY_PREFIX
+        try:
+            payload = json.loads(line[len(DXS_SAY_PREFIX):])
+        except Exception:
+            return
+        notch = getattr(self, "notch_window", None)
+        if notch is not None and isinstance(payload, dict):
+            notch.show_reply(str(payload.get("heard") or ""), str(payload.get("reply") or ""))
 
     def _on_reminder_due(self, text: str) -> None:
         """Alert for a due reminder: sound, notification and the notch."""
@@ -2964,6 +3062,7 @@ class JarvisSystemTray:
 
         from jarvis.daemon import CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX
         from jarvis.tasks import TASK_EVENT_PREFIX
+        from jarvis.dxs import DXS_SAY_PREFIX
         process = self.daemon_process
 
         try:
@@ -2986,6 +3085,8 @@ class JarvisSystemTray:
                     self.log_signals.voice_status.emit(process, line)
                 elif line.startswith(TASK_EVENT_PREFIX):
                     self.log_signals.task_event.emit(line)
+                elif line.startswith(DXS_SAY_PREFIX):
+                    self.log_signals.dxs_say.emit(line)
                 if _should_emit_as_log(line):
                     self.log_signals.new_log.emit(line)
         except Exception as e:

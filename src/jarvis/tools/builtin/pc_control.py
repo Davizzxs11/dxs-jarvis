@@ -181,6 +181,55 @@ class OpenWebTool(Tool):
         return ToolExecutionResult(success=True, reply_text=message)
 
 
+class CloseWindowTool(Tool):
+    @property
+    def name(self) -> str:
+        return "closeWindow"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Close a browser tab on this PC (matched by words of the tab title, e.g. 'youtube', "
+            "or the current tab when query is empty) or close a program (spotify, discord, "
+            "chrome) the way clicking the X does."
+        )
+
+    @property
+    def inputSchema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["tab", "app"]},
+                "query": {"type": "string", "description": "Tab title words or program name."},
+                "browser": {"type": "string", "enum": ["chrome", "edge", "firefox", "opera", "brave"]},
+            },
+            "required": ["kind"],
+        }
+
+    def run(self, args: Optional[Dict[str, Any]], context: ToolContext) -> ToolExecutionResult:
+        args = args or {}
+        kind = str(args.get("kind") or "tab")
+        query = str(args.get("query") or "").strip()
+        browser = str(args.get("browser") or "").strip() or None
+        backend = get_pc_backend()
+        try:
+            if kind == "app":
+                if not query:
+                    return _fail("Say which program to close.")
+                count = backend.close_app(query)
+                if not count:
+                    return ToolExecutionResult(success=True, reply_text=f"{query} is not open.")
+                context.user_print(f"🗙 Fechando {query}")
+                return ToolExecutionResult(success=True, reply_text=f"Asked {query} to close.")
+            closed = backend.close_tab(query or None, browser)
+        except PcControlError as exc:
+            return _fail(str(exc))
+        if not closed:
+            return ToolExecutionResult(success=True, reply_text=f"No open tab matches '{query}'.")
+        context.user_print(f"🗙 Aba fechada: {closed}")
+        return ToolExecutionResult(success=True, reply_text=f"Closed the tab: {closed}")
+
+
 class VolumeTool(Tool):
     @property
     def name(self) -> str:

@@ -5,27 +5,47 @@ Portuguese.
 
 ## Notch (`notch.py`)
 
-A frameless, always-on-top bar at the top centre of the primary screen. It
-never takes focus. Collapsed it shows the DXS mark, the clock and the
-assistant activity (waveform while listening or speaking, spinner while
-thinking, a soft dot when idle). Hover or click expands it into a panel with
-the Portuguese date, the current weather for the detected location
-(Open-Meteo, refreshed every 20 minutes), the Spotify track with previous,
-play/pause and next buttons, the activity label and the next reminder. It
-collapses shortly after the pointer leaves.
+A frameless, always-on-top island at the top centre of the primary screen,
+shown without activation. Its size follows damped springs (a small
+overshoot, then it settles) and a soft glow surrounds it. Modes, in priority
+order:
 
-While Spotify plays (its window title holds the track) the collapsed bar
-widens, a record spins beside the DXS mark, an equaliser animates on the
-right (Jarvis activity takes that spot while it listens, thinks or speaks)
-and the centre alternates every six seconds between the clock and the song
-title, scrolling with faded edges when it does not fit. The border pulses
-softly. The expanded panel shows the equaliser beside the scrolling track.
+- **Alert**: a due reminder opens it with a swinging bell, the text and a
+  countdown line; a click dismisses it.
+- **Panel** (hover, a click, or `Ctrl+Alt+J` from anywhere): rows fade in one
+  after another: the Portuguese date and the weather (Open-Meteo, every 20
+  minutes); the music card (cover, title scrolling when long, artist,
+  progress with times, previous / play-pause / next drawn as vector icons,
+  hover growth and a ripple on press); the activity label and next reminder;
+  and the composer ("Pergunte ao Jarvis…") with a microphone and a send
+  button. It stays open while the composer has focus or text; Esc closes it.
+- **Live activity**: what was heard and Jarvis's answer, typed out with a
+  caret, for spoken replies (the daemon prints `__DXS_SAY__:` lines) and for
+  questions typed in the island; thinking dots while an answer is pending.
+  It lasts long enough to read (5 to 14 seconds) or until clicked.
+- **Collapsed**: DXS mark (or the cover / a spinning record while music
+  plays), the clock with a blinking colon alternating every six seconds with
+  the song title, and on the right the activity (waveform while listening or
+  speaking, bouncing dots while thinking, a breathing dot when idle) or the
+  music equaliser. It widens for music and again while Jarvis is active.
+
+The glow and border take the cover's colour while music plays and violet
+otherwise (amber for reminders). A light sweeps the border every seven
+seconds; while thinking a conical gradient rotates around it.
+
+Typed questions go through the shared chat conversation (the chat window is
+created hidden if needed) and the answer comes back to the island. The
+microphone writes `__DXS_LISTEN__` to the daemon, which opens an eight-second
+follow-up window so speech needs no wake word.
+
+Music data comes from the Spotify API when connected (title, artist, cover,
+progress, every three seconds), otherwise from the Spotify window title.
 
 `notch_enabled` creates it at launch and it replaces the floating face; the
 tray offers "Mostrar barra DXS" to bring it back. `notch_accent_colour`
 accepts `#rrggbb` and falls back to the DXS violet. With
 `notch_hide_in_fullscreen` it hides while the foreground window covers the
-whole monitor, except during a reminder alert.
+whole monitor, except during a reminder or a live activity.
 
 ## Reminders
 
@@ -60,6 +80,11 @@ already passed today mean tomorrow.
   fuzzy match); unknown names open the message without a chat. Falls back to
   WhatsApp Web when the app is missing.
 
+- `closeWindow`: closes a browser tab whose title matches (cycling the
+  window's tabs with Ctrl+Tab until found, then Ctrl+W) or the front tab, or
+  asks a program's windows to close (WM_CLOSE, so unsaved work is asked
+  about). Quick commands: "fecha a aba do YouTube", "fecha o YouTube" (a
+  site means its tab), "fecha o Discord" (an app).
 - `openWeb`: opens a YouTube channel (handle read from YouTube's channel
   search page), a YouTube video (first result, which autoplays), a YouTube or
   Google search, a known site or any domain, in the named browser (Chrome,

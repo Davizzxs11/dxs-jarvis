@@ -1054,6 +1054,9 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
             print(f"\n🤖 Jarvis\n  {_indent_text(quick_reply)}\n", flush=True)
         if tts is not None and getattr(tts, "enabled", False):
             tts.speak(quick_reply)
+        if not quiet:
+            from ..dxs import announce_reply
+            announce_reply(redacted, quick_reply)
         if dialogue_memory is not None:
             try:
                 dialogue_memory.add_message("user", redacted)
@@ -2982,6 +2985,9 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
         # TTS output - callbacks handled by calling code
         if tts is not None and tts.enabled:
             tts.speak(safe_reply)
+        if not quiet:
+            from ..dxs import announce_reply
+            announce_reply(redacted, safe_reply)
 
     # Step 11: Add to dialogue memory
     if cancel_event is not None and cancel_event.is_set():

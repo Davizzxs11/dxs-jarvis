@@ -138,6 +138,45 @@ def handle_voice_pause_stdin_line(line: str) -> bool:
         debug_log(f"voice pause request rejected ({type(exc).__name__})", 'voice')
     return True
 
+DXS_LISTEN_IPC_PREFIX = "__DXS_LISTEN__"
+DXS_LISTEN_SECONDS = 8.0
+
+
+def listen_now(seconds: float = DXS_LISTEN_SECONDS) -> bool:
+    """Open a follow-up window right away, so speech needs no wake word.
+
+    Used by the DXS notch's microphone button. The window lasts ``seconds``
+    (longer than the post-reply follow-up) and the configured length comes
+    back once it has been scheduled. Returns False without a live listener.
+    """
+    voice = _global_voice_listener
+    if voice is None or _global_stop_requested or not voice.is_alive() or voice._should_stop:
+        return False
+    manager = voice.state_manager
+    original = manager.hot_window_seconds
+    manager.hot_window_seconds = float(seconds)
+    try:
+        manager.schedule_hot_window_activation(voice.cfg.voice_debug)
+    finally:
+        def _restore():
+            if manager.hot_window_seconds == float(seconds):
+                manager.hot_window_seconds = original
+        threading.Timer(float(seconds) + 1.0, _restore).start()
+    debug_log(f"listen-now window opened for {seconds}s", "voice")
+    print(f"🎙️ Ouvindo agora ({int(seconds)}s)...", flush=True)
+    return True
+
+
+def handle_dxs_listen_stdin_line(line: str) -> bool:
+    if line.strip() != DXS_LISTEN_IPC_PREFIX:
+        return False
+    try:
+        listen_now()
+    except Exception as exc:
+        debug_log(f"listen-now failed ({type(exc).__name__})", "voice")
+    return True
+
+
 def request_stop() -> None:
     """Request the daemon to stop gracefully."""
     global _global_stop_requested
@@ -1227,6 +1266,8 @@ def _run_daemon(smoke_test: bool = False) -> None:
                 # Chat query-in (subprocess mode). Returns False for any other
                 # line, which we silently ignore.
                 if handle_voice_pause_stdin_line(stripped):
+                    continue
+                if handle_dxs_listen_stdin_line(stripped):
                     continue
                 if handle_chat_cancel_stdin_line(stripped):
                     continue

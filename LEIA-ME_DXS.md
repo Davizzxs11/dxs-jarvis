@@ -21,14 +21,20 @@ Seu assistente de voz no PC, baseado no projeto aberto [isair/jarvis](https://gi
 - "Jarvis, abaixa o som do Chrome" · "Spotify em 40" · "muta o Discord"
 - "Jarvis, manda no WhatsApp pra minha mãe que eu chego às 8"
 - "Jarvis, me lembra de tomar água daqui a 30 minutos" · "quais são meus lembretes?"
+- "abre o canal do Cap Joga no YouTube no meu Chrome" · "toca X no YouTube" · "abre o Instagram"
+- "fecha a aba do YouTube" · "fecha o Discord"
 
 ## Spotify (tocar a música que você pedir)
 
 Com conta **Premium**, o Jarvis dá play direto. Conecte uma vez: botão direito na barra → **🎵 Conectar Spotify** e siga os 5 passos da janela (criar um app grátis no painel do Spotify, colar o Redirect URI `http://127.0.0.1:8765/callback`, copiar o Client ID e clicar em Conectar). A conexão vale por 6 meses; quando expirar, o Jarvis avisa e você conecta de novo.
 
-## A barra no topo
+## A ilha no topo
 
-Passe o mouse na barra para ver a data, o clima, a música do Spotify (com botões) e o próximo lembrete. Ela some sozinha quando um jogo ou vídeo está em tela cheia. Clique com o botão direito para o menu.
+- **Passe o mouse** (ou aperte **Ctrl + Alt + J** de qualquer lugar) para abrir: data, clima, música com capa e progresso, próximo lembrete e a caixa **"Pergunte ao Jarvis…"**.
+- **Digite ali** e aperte Enter: a resposta aparece na própria ilha, letra por letra.
+- **🎙 Microfone**: o Jarvis escuta na hora, sem precisar dizer "Jarvis".
+- Ela muda sozinha: cresce quando o Jarvis ouve ou fala, gira a borda quando ele pensa, mostra a capa da música com o brilho na cor do álbum, e o sininho balança nos lembretes.
+- Some quando um jogo ou vídeo está em tela cheia. Botão direito abre o menu.
 
 ## Atualizações
 

@@ -1,4 +1,5 @@
-1.4.0
-- "Abre o canal X no YouTube" abre o canal certo (no Chrome se voce pedir).
-- "Toca X no YouTube" abre o video, "pesquisa X no YouTube/Google" pesquisa.
-- "Abre o Instagram/Netflix/Twitch/site.com" abre o site; Spotify, Discord, Steam e WhatsApp abrem o app.
+1.5.0
+- Ilha nova: animacao de mola, brilho na cor da capa do album, barra de progresso da musica, borda girando quando pensa, sininho nos lembretes.
+- Converse pela ilha: Ctrl+Alt+J ou passe o mouse, digite em "Pergunte ao Jarvis" e a resposta aparece ali, letra por letra.
+- Botao de microfone: o Jarvis escuta na hora, sem dizer "Jarvis".
+- "Fecha a aba do YouTube" e "fecha o Discord" funcionam.
