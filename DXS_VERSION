@@ -1,3 +1,3 @@
-1.2.1
-- Toca a musica certa: o Jarvis compara os 10 primeiros resultados do Spotify com o que voce pediu, em vez de pegar o primeiro.
-- Mantem os acentos do nome da musica na busca.
+1.3.0
+- Chat com visual novo: moldura DXS, ilha no topo, orbe animado, cartao "Tocando agora" com botoes, bolinhas de "digitando" e botoes rapidos (Pausar, Proxima, Tocar, Clima, Lembretes).
+- Textos do chat em portugues.

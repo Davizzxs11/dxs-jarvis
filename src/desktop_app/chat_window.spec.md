@@ -317,3 +317,20 @@ the app.
   the voice path.
 - **No chat sessions.** The window shows one continuous conversation with the
   daemon's shared memory; there is no new-session / session-switching UI.
+
+
+## DXS look
+
+The chat is a DXS phone: graphite frame with a violet rim light, a dynamic
+island at the top (DXS mark; three pulsing dots while a reply runs) that also
+moves the window, an animated orb avatar that follows the assistant activity
+(breathing, listening ripple, thinking arc, speaking bars), a DXS badge and a
+presence dot with Portuguese status text ("Online", "Digitando…"). While a
+reply runs, a typing bubble with bouncing dots is the last transcript row and
+the send button turns into Stop. A "Tocando agora" card with a spinning
+record and previous, play/pause and next buttons appears while the Spotify
+window title holds a track (polled every two seconds while the chat is
+visible). Quick actions above the composer send "pausa a música", "próxima
+música", "como tá o clima hoje?" and "quais são meus lembretes?"; "Tocar"
+prefills "toca ". The empty state offers three suggestions that send on
+click. All window text is Brazilian Portuguese.

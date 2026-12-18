@@ -64,6 +64,30 @@ CHAT_THEME_STYLESHEET = f"""
     QWidget#chatSurface QLabel#chatHomeIndicator {{ background: {COLORS['text_muted']}; border-radius: 2px; }}
     QScrollBar:vertical {{ background: transparent; width: 5px; margin: 0; }}
     QScrollBar::handle:vertical {{ background: {COLORS['border']}; border-radius: 2px; min-height: 28px; }}
+    QWidget#chatSurface {{ background: #07070a; border: none; }}
+    QLabel#chatName {{ font-size: 22px; font-weight: 700; }}
+    QWidget#chatSurface QLabel#chatBadge {{
+        color: #ffffff; font-size: 9px; font-weight: 800; letter-spacing: 1px;
+        padding: 2px 7px; border: 1px solid #a78bfa; border-radius: 7px;
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {COLORS['accent_primary']}, stop:1 #5b21b6);
+    }}
+    QLabel#chatEmptyTitle {{ font-size: 26px; font-weight: 800; }}
+    QWidget#chatSurface QPushButton#chatChip {{
+        color: {COLORS['text_secondary']}; background: #14131b;
+        border: 1px solid rgba(139, 92, 246, 0.25); border-radius: 13px;
+        padding: 5px 4px; font-size: 11px;
+    }}
+    QWidget#chatSurface QPushButton#chatChip:hover {{ color: #ffffff; border-color: {COLORS['accent_primary']}; background: #1d1830; }}
+    QWidget#chatSurface QPushButton#chatSuggestion {{
+        color: {COLORS['accent_secondary']}; background: transparent;
+        border: 1px solid rgba(139, 92, 246, 0.22); border-radius: 15px;
+        padding: 7px 14px; font-size: 12px;
+    }}
+    QWidget#chatSurface QPushButton#chatSuggestion:hover {{ background: #17142a; color: #ffffff; }}
+    QWidget#chatSurface QWidget#chatComposer {{
+        background: #121118; border: 1px solid rgba(139, 92, 246, 0.35); border-radius: 24px;
+    }}
+    QWidget#chatSurface QLabel#chatHomeIndicator {{ background: #3a3448; border-radius: 2px; }}
 """
 
 

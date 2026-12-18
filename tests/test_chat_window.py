@@ -241,7 +241,7 @@ class TestChatWindowCallbacks:
         # The notice is language-neutral in shape but must mention the query
         # was not accepted.
         assert "second query" in text  # user echo stays
-        assert "busy" in text.lower() or "already" in text.lower()
+        assert "outra pergunta" in text.lower()
 
 
 @pytest.mark.unit
@@ -390,7 +390,7 @@ class TestDesktopAppChatDispatch:
         tray.chat_window.show()
         qapp.processEvents()
         text = tray.chat_window.transcript_text().lower()
-        assert "busy" in text
+        assert "outra pergunta" in text
 
     def test_dispatch_malformed_line_is_swallowed(self, qapp):
         from jarvis.daemon import CHAT_IPC_PREFIX
@@ -532,7 +532,7 @@ class TestChatWindowDaemonStatus:
         assert not win.send_button.isEnabled()
         assert not win.input_widget.isEnabled()
         assert win._status_label.isVisible()
-        assert "Starting" in win._status_label.text()
+        assert "Iniciando" in win._status_label.text()
 
     def test_stopping_state_disables_submission_and_shows_progress(self, qapp):
         from desktop_app.chat_window import ChatWindow
@@ -547,7 +547,7 @@ class TestChatWindowDaemonStatus:
         assert not win.send_button.isEnabled()
         assert not win.input_widget.isEnabled()
         assert win._status_label.isVisible()
-        assert "Stopping" in win._status_label.text()
+        assert "Desligando" in win._status_label.text()
 
     def test_running_state_hides_status_banner_and_reenables_submission(self, qapp):
         from desktop_app.chat_window import ChatWindow
@@ -579,7 +579,7 @@ class TestChatWindowDaemonStatus:
         assert not win.send_button.isEnabled()
         assert win._status_label.isVisible()
         label = win._status_label.text().lower()
-        assert "unexpectedly" in label
+        assert "de repente" in label
         assert "start listening" in label
 
 
@@ -600,7 +600,7 @@ class TestDesktopAppChatStatus:
         qapp.processEvents()
 
         assert not tray.chat_window.send_button.isEnabled()
-        assert "unexpectedly" in tray.chat_window._status_label.text().lower()
+        assert "de repente" in tray.chat_window._status_label.text().lower()
 
 
 @pytest.mark.unit
@@ -832,7 +832,7 @@ class TestChatWindowSmsLook:
         win.input_widget.setPlainText("hi")
         win._send()
         qapp.processEvents()
-        assert win._header_status.text() == "Typing…"
+        assert win._header_status.text() == "Digitando…"
 
     def test_single_conversation_accumulates_all_turns(self, qapp, monkeypatch):
         """Voice-seeded turns and typed turns live in one transcript; there
@@ -1046,3 +1046,48 @@ def test_chat_activity_lines_reach_log_without_protocol_duplicates():
     assert _should_emit_as_log('🤖 Jarvis\n')
     assert _should_emit_as_log('  London.\n')
     assert not _should_emit_as_log(CHAT_IPC_PREFIX + '{"type":"complete","data":"London."}\n')
+
+
+@pytest.mark.unit
+class TestDxsChatLook:
+    """DXS edition: quick actions, typing bubble and the Spotify card."""
+
+    def _window(self, qapp, monkeypatch):
+        from desktop_app.chat_window import ChatWindow
+
+        monkeypatch.setattr('desktop_app.chat_window.get_hot_window_messages', lambda: [])
+        sent = []
+        win = ChatWindow(submit_fn=sent.append)
+        return win, sent
+
+    def test_quick_action_sends_the_command(self, qapp, monkeypatch):
+        win, sent = self._window(qapp, monkeypatch)
+        pause = next(b for b in win.quick_buttons if "Pausar" in b.text())
+        pause.click()
+        assert sent == ["pausa a música"]
+
+    def test_play_action_only_prefills(self, qapp, monkeypatch):
+        win, sent = self._window(qapp, monkeypatch)
+        play = next(b for b in win.quick_buttons if "Tocar" in b.text())
+        play.click()
+        assert sent == [] and win.input_widget.toPlainText() == "toca "
+
+    def test_typing_bubble_shows_only_while_waiting(self, qapp, monkeypatch):
+        from desktop_app.chat_window import TypingBubble
+
+        win, _ = self._window(qapp, monkeypatch)
+        win.show()
+        win._set_thinking(True)
+        assert win.transcript_widget.findChildren(TypingBubble)
+        win._on_complete("pronto")
+        qapp.processEvents()
+        assert not [b for b in win.transcript_widget.findChildren(TypingBubble) if b.isVisible()]
+        assert "pronto" in win.transcript_text()
+
+    def test_now_playing_card_follows_spotify(self, qapp, monkeypatch):
+        win, _ = self._window(qapp, monkeypatch)
+        win.show()
+        win.now_playing.set_track("Matuê - Máquina do Tempo")
+        assert win.now_playing.isVisible()
+        win.now_playing.set_track(None)
+        assert not win.now_playing.isVisible()
