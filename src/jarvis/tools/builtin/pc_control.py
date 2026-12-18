@@ -1,0 +1,286 @@
+"""DXS edition tools: music, volume, WhatsApp and reminders on the user's PC.
+
+All four act only on this computer. They return raw facts for the reply
+engine; the system prompt turns them into the spoken answer.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Dict, Optional
+from urllib.parse import quote
+
+from rapidfuzz import fuzz, process
+
+from ...debug import debug_log
+from ...utils.reminders import ReminderStore, parse_due, reminders_path
+from ...utils.windows_pc import PcControlError, get_pc_backend, normalise_name
+from ..base import Tool, ToolContext
+from ..types import ToolExecutionResult
+
+_MEDIA_ACTIONS = ("play_pause", "next", "previous", "stop", "search_spotify")
+
+
+def _fail(text: str) -> ToolExecutionResult:
+    return ToolExecutionResult(success=False, reply_text=text)
+
+
+class MediaControlTool(Tool):
+    @property
+    def name(self) -> str:
+        return "mediaControl"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Control music and video playing on this PC (Spotify, YouTube, any player): "
+            "play or pause, next track, previous track, stop, or open a Spotify search "
+            "for a song, artist or playlist. Also tells what is playing on Spotify. "
+            "NOT for volume; that is setVolume."
+        )
+
+    @property
+    def inputSchema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": list(_MEDIA_ACTIONS) + ["now_playing"],
+                    "description": (
+                        "play_pause toggles playback, next/previous change track, "
+                        "search_spotify opens Spotify searching for 'query', "
+                        "now_playing reports the current Spotify track."
+                    ),
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Song, artist or playlist, only for search_spotify.",
+                },
+            },
+            "required": ["action"],
+        }
+
+    def run(self, args: Optional[Dict[str, Any]], context: ToolContext) -> ToolExecutionResult:
+        args = args or {}
+        action = str(args.get("action") or "").strip()
+        backend = get_pc_backend()
+        if action == "now_playing":
+            track = backend.now_playing()
+            if track:
+                return ToolExecutionResult(success=True, reply_text=f"Now playing on Spotify: {track}")
+            return ToolExecutionResult(success=True, reply_text="Nothing is playing on Spotify right now.")
+        if action == "search_spotify":
+            query = str(args.get("query") or "").strip()
+            if not query:
+                return _fail("Say which song, artist or playlist to search for.")
+            if not backend.open_uri(f"spotify:search:{quote(query)}"):
+                return _fail("Spotify is not installed on this PC.")
+            context.user_print(f"🎵 Abrindo Spotify: {query}")
+            return ToolExecutionResult(
+                success=True,
+                reply_text=f"Opened Spotify searching for '{query}'. The user picks the result to play.",
+            )
+        if action not in _MEDIA_ACTIONS:
+            return _fail(f"Unknown media action '{action}'.")
+        try:
+            backend.media_key(action)
+        except PcControlError as exc:
+            return _fail(str(exc))
+        context.user_print(f"🎵 Mídia: {action}")
+        return ToolExecutionResult(success=True, reply_text=f"Media key sent: {action}.")
+
+
+class VolumeTool(Tool):
+    @property
+    def name(self) -> str:
+        return "setVolume"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Change the sound volume on this PC: the whole system, or only one program "
+            "(e.g. 'lower Chrome', 'Spotify at 40', 'mute Discord'). Use level for an "
+            "exact percentage, change for relative steps (+10, -20), mute to silence."
+        )
+
+    @property
+    def inputSchema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "app": {
+                    "type": "string",
+                    "description": "Program name (chrome, spotify, discord...). Omit for the whole system.",
+                },
+                "level": {"type": "number", "description": "Exact volume 0-100."},
+                "change": {"type": "number", "description": "Relative change, e.g. 10 or -20."},
+                "mute": {"type": "boolean", "description": "true to mute, false to unmute."},
+            },
+            "required": [],
+        }
+
+    def run(self, args: Optional[Dict[str, Any]], context: ToolContext) -> ToolExecutionResult:
+        args = args or {}
+        app = str(args.get("app") or "").strip() or None
+        level = _number(args.get("level"))
+        change = _number(args.get("change"))
+        mute = args.get("mute") if isinstance(args.get("mute"), bool) else None
+        if level is None and change is None and mute is None:
+            return _fail("Say the volume level, how much to change it, or whether to mute.")
+        try:
+            result = get_pc_backend().set_volume(
+                app,
+                None if level is None else int(level),
+                None if change is None else int(change),
+                mute,
+            )
+        except PcControlError as exc:
+            return _fail(str(exc))
+        target = "System volume" if result.target == "master" else f"Volume of {result.target}"
+        state = "muted" if result.muted else f"{result.level}%"
+        context.user_print(f"🔊 {target}: {state}")
+        return ToolExecutionResult(success=True, reply_text=f"{target} is now {state}.")
+
+
+class WhatsAppTool(Tool):
+    @property
+    def name(self) -> str:
+        return "sendWhatsApp"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Prepare a WhatsApp message on this PC: opens WhatsApp with the chat and "
+            "the text already written, ready for the user to press Enter. Contact is a "
+            "saved name (mom, João) or a phone number."
+        )
+
+    @property
+    def inputSchema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "contact": {"type": "string", "description": "Saved contact name or phone number."},
+                "message": {"type": "string", "description": "Exact text to send."},
+            },
+            "required": ["message"],
+        }
+
+    def run(self, args: Optional[Dict[str, Any]], context: ToolContext) -> ToolExecutionResult:
+        args = args or {}
+        message = str(args.get("message") or "").strip()
+        contact = str(args.get("contact") or "").strip()
+        if not message:
+            return _fail("Say what the message should say.")
+        contacts = dict(getattr(context.cfg, "whatsapp_contacts", {}) or {})
+        phone, label = resolve_whatsapp_contact(contact, contacts)
+        backend = get_pc_backend()
+        text = quote(message)
+        app_uri = f"whatsapp://send?text={text}" + (f"&phone={phone}" if phone else "")
+        opened = backend.open_uri(app_uri)
+        if not opened:
+            web = f"https://web.whatsapp.com/send?text={text}" + (f"&phone={phone}" if phone else "")
+            opened = backend.open_uri(web)
+        if not opened:
+            return _fail("Could not open WhatsApp on this PC.")
+        context.user_print(f"💬 WhatsApp pronto para {label or 'escolher o contato'}")
+        if phone:
+            return ToolExecutionResult(
+                success=True,
+                reply_text=f"WhatsApp opened with the message to {label} written. The user presses Enter to send.",
+            )
+        known = ", ".join(sorted(contacts)) or "none saved"
+        return ToolExecutionResult(
+            success=True,
+            reply_text=(
+                f"No saved number for '{contact}'. WhatsApp opened with the message written; "
+                f"the user picks the contact. Saved contacts: {known}. Numbers are added in "
+                "Settings > DXS > WhatsApp contacts."
+            ),
+        )
+
+
+def resolve_whatsapp_contact(contact: str, contacts: Dict[str, str]) -> tuple[Optional[str], str]:
+    """Return ``(digits, display_name)``; digits are None when unknown."""
+    digits = "".join(ch for ch in contact if ch.isdigit())
+    if len(digits) >= 8:
+        return digits, contact
+    if not contact or not contacts:
+        return None, contact
+    by_key = {normalise_name(name): (number, name) for name, number in contacts.items()}
+    match = process.extractOne(normalise_name(contact), list(by_key), scorer=fuzz.WRatio)
+    if match and match[1] >= 85:
+        number, name = by_key[match[0]]
+        return number, name
+    return None, contact
+
+
+class ReminderTool(Tool):
+    @property
+    def name(self) -> str:
+        return "reminder"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Create, list or cancel reminders. At the due time the PC shows an alert and "
+            "plays a sound. Use minutes_from_now for 'in 10 minutes' or at for a clock "
+            "time ('15:00') or date and time ('2026-12-20T09:00')."
+        )
+
+    @property
+    def inputSchema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["create", "list", "cancel"]},
+                "text": {"type": "string", "description": "What to remind about (create) or which one (cancel)."},
+                "minutes_from_now": {"type": "number"},
+                "at": {"type": "string", "description": "Clock time HH:MM or local ISO date-time."},
+            },
+            "required": ["action"],
+        }
+
+    def run(self, args: Optional[Dict[str, Any]], context: ToolContext) -> ToolExecutionResult:
+        args = args or {}
+        action = str(args.get("action") or "create").strip()
+        store = ReminderStore(reminders_path(context.cfg))
+        now = datetime.now()
+        if action == "list":
+            pending = store.pending()
+            if not pending:
+                return ToolExecutionResult(success=True, reply_text="No pending reminders.")
+            lines = [f"- {r.due_dt:%d/%m %H:%M}: {r.text}" for r in pending]
+            return ToolExecutionResult(success=True, reply_text="Pending reminders:\n" + "\n".join(lines))
+        if action == "cancel":
+            removed = store.cancel(str(args.get("text") or ""))
+            if not removed:
+                return _fail("No pending reminder matches that.")
+            return ToolExecutionResult(
+                success=True,
+                reply_text="Cancelled: " + "; ".join(r.text for r in removed),
+            )
+        if action != "create":
+            return _fail(f"Unknown reminder action '{action}'.")
+        text = str(args.get("text") or "").strip()
+        if not text:
+            return _fail("Say what the reminder is about.")
+        try:
+            due = parse_due(now, _number(args.get("minutes_from_now")), args.get("at"))
+        except ValueError as exc:
+            return _fail(str(exc))
+        reminder = store.add(text, due)
+        debug_log(f"reminder created id={reminder.id}", "tools")
+        when = f"{due:%H:%M}" if due.date() == now.date() else f"{due:%d/%m às %H:%M}"
+        context.user_print(f"⏰ Lembrete para {when}: {text}")
+        return ToolExecutionResult(success=True, reply_text=f"Reminder set for {when}: {text}")
+
+
+def _number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None

@@ -1,0 +1,45 @@
+# DXS Jarvis
+
+Seu assistente de voz no PC, baseado no projeto aberto [isair/jarvis](https://github.com/isair/jarvis) e adaptado pela DXS.
+
+## Como abrir
+
+1. Coloque esta pasta num lugar fixo, por exemplo `Documentos\DXS-Jarvis`.
+2. Dê dois cliques em **ABRIR_DXS_JARVIS.bat**.
+   - Na primeira vez ele instala tudo sozinho (uns 3 GB, de 5 a 15 minutos) e cria o atalho **DXS Jarvis** na Área de Trabalho.
+   - Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**.
+3. Na primeira abertura ele pede a **chave da Groq** (a IA grátis):
+   - clique no botão para abrir o site, entre (dá para usar a conta Google), clique em **Create API Key** e copie a chave;
+   - cole na janela e clique em **Testar e salvar**.
+4. Espere o modelo de voz baixar (só na primeira vez). Quando a barra no topo mostrar "Diga “Jarvis”", é só falar.
+
+## O que falar
+
+- "Jarvis, que horas são em Tóquio?"
+- "Jarvis, como tá o clima?"
+- "Jarvis, pausa a música" · "próxima música" · "procura Matuê no Spotify"
+- "Jarvis, abaixa o som do Chrome" · "Spotify em 40" · "muta o Discord"
+- "Jarvis, manda no WhatsApp pra minha mãe que eu chego às 8"
+- "Jarvis, me lembra de tomar água daqui a 30 minutos" · "quais são meus lembretes?"
+
+## A barra no topo
+
+Passe o mouse na barra para ver a data, o clima, a música do Spotify (com botões) e o próximo lembrete. Ela some sozinha quando um jogo ou vídeo está em tela cheia. Clique com o botão direito para o menu.
+
+## Atualizações
+
+Ao abrir, o DXS Jarvis confere se tem versão nova e pergunta antes de atualizar. Também dá para procurar na hora: botão direito na barra → **🔄 Procurar atualização**. A atualização mantém sua chave, seus lembretes e a instalação.
+
+## Ajustes
+
+Clique com o botão direito no ícone do Jarvis perto do relógio do Windows e abra **Settings**:
+
+- **⚡ DXS**: cor da barra, esconder em tela cheia e os **contatos do WhatsApp** (um por linha: `mãe -> 5511999999999`, com 55 e DDD).
+- **🔌 LLM Provider**: troca o modelo da Groq ou a chave.
+
+## Limites
+
+- Música: os comandos de tocar/pausar/próxima funcionam em qualquer player. "Toca tal música" abre a busca no Spotify; você clica para tocar.
+- WhatsApp: a mensagem abre pronta, você aperta Enter para enviar.
+- A Groq grátis tem limite diário. Quando o modelo principal bate o limite, o Jarvis passa sozinho para um modelo menor.
+- A memória de longo prazo usa busca por palavras (a Groq não tem "embeddings").

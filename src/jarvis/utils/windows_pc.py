@@ -1,0 +1,283 @@
+"""Control of the user's own PC for the DXS edition (Windows).
+
+One small backend shared by the voice tools and the desktop notch:
+
+* media keys (play/pause, next, previous) that every player listens to,
+  Spotify included, without any account or API;
+* master and per-application volume through the Windows audio session API
+  (``pycaw``);
+* the Spotify desktop window title, which holds "Artist - Song" while music
+  plays;
+* opening URIs (``whatsapp://``, ``spotify:``) with the registered app.
+
+Everything Windows-specific is imported lazily, so the module imports on
+every platform. ``get_pc_backend()`` returns an object that reports
+"unsupported" outside Windows, and tests substitute their own backend.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unicodedata
+import webbrowser
+from dataclasses import dataclass
+from typing import List, Optional
+
+from ..debug import debug_log
+
+# Virtual-key codes for the media keys.
+_VK = {
+    "play_pause": 0xB3,
+    "next": 0xB0,
+    "previous": 0xB1,
+    "stop": 0xB2,
+}
+_KEYEVENTF_KEYUP = 0x0002
+
+# Common spoken names -> executable stems.
+APP_ALIASES = {
+    "chrome": "chrome", "google chrome": "chrome", "navegador": "chrome",
+    "edge": "msedge", "microsoft edge": "msedge",
+    "firefox": "firefox", "opera": "opera", "opera gx": "opera",
+    "spotify": "spotify", "discord": "discord", "obs": "obs64",
+    "steam": "steam", "whatsapp": "whatsapp", "youtube": "chrome",
+    "vlc": "vlc", "teams": "ms-teams",
+}
+
+
+class PcControlError(RuntimeError):
+    """A PC action could not be completed; the message is user-facing."""
+
+
+@dataclass
+class VolumeResult:
+    target: str      # "master" or the matched process names
+    level: int       # resulting level 0-100
+    muted: bool
+
+
+def normalise_name(text: str) -> str:
+    """Lowercase and strip accents, for matching spoken names."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower().strip()
+
+
+def resolve_app_stem(app: str) -> str:
+    """Map a spoken app name ("Google Chrome") to an executable stem ("chrome")."""
+    key = normalise_name(app)
+    if key.endswith(".exe"):
+        key = key[:-4]
+    return APP_ALIASES.get(key, key.replace(" ", ""))
+
+
+def clamp_level(value: float) -> int:
+    return max(0, min(100, int(round(value))))
+
+
+class PcBackend:
+    """Interface. The default implementation supports nothing."""
+
+    supported = False
+
+    def media_key(self, action: str) -> None:
+        raise PcControlError("Controle de mídia só funciona no Windows.")
+
+    def set_volume(self, app: Optional[str], level: Optional[int],
+                   change: Optional[int], mute: Optional[bool]) -> VolumeResult:
+        raise PcControlError("Controle de volume só funciona no Windows.")
+
+    def now_playing(self) -> Optional[str]:
+        return None
+
+    def open_uri(self, uri: str) -> bool:
+        """Open ``uri`` with its registered app. False when nothing handles it."""
+        try:
+            return bool(webbrowser.open(uri))
+        except Exception:
+            return False
+
+    def foreground_is_fullscreen(self) -> bool:
+        return False
+
+
+class WindowsPcBackend(PcBackend):
+    supported = True
+
+    # ── media ────────────────────────────────────────────────────────
+    def media_key(self, action: str) -> None:
+        vk = _VK.get(action)
+        if vk is None:
+            raise PcControlError(f"Ação de mídia desconhecida: {action}")
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        user32.keybd_event(vk, 0, 0, 0)
+        user32.keybd_event(vk, 0, _KEYEVENTF_KEYUP, 0)
+        debug_log(f"media key sent: {action}", "pc")
+
+    # ── volume ───────────────────────────────────────────────────────
+    def set_volume(self, app, level, change, mute) -> VolumeResult:
+        try:
+            import comtypes
+            from pycaw.pycaw import AudioUtilities
+        except ImportError as exc:
+            raise PcControlError("Falta o pacote pycaw para controlar o volume.") from exc
+
+        comtypes.CoInitialize()
+        try:
+            if not app:
+                endpoint = AudioUtilities.GetSpeakers().EndpointVolume
+                current = endpoint.GetMasterVolumeLevelScalar() * 100
+                target = _target_level(current, level, change)
+                if target is not None:
+                    endpoint.SetMasterVolumeLevelScalar(target / 100, None)
+                if mute is not None:
+                    endpoint.SetMute(1 if mute else 0, None)
+                return VolumeResult(
+                    "master",
+                    clamp_level(endpoint.GetMasterVolumeLevelScalar() * 100),
+                    bool(endpoint.GetMute()),
+                )
+
+            stem = resolve_app_stem(app)
+            matched: List[str] = []
+            result_level, result_muted = 0, False
+            for session in AudioUtilities.GetAllSessions():
+                proc = session.Process
+                if proc is None:
+                    continue
+                name = proc.name()
+                if stem not in normalise_name(name):
+                    continue
+                vol = session.SimpleAudioVolume
+                current = vol.GetMasterVolume() * 100
+                target = _target_level(current, level, change)
+                if target is not None:
+                    vol.SetMasterVolume(target / 100, None)
+                if mute is not None:
+                    vol.SetMute(1 if mute else 0, None)
+                result_level = clamp_level(vol.GetMasterVolume() * 100)
+                result_muted = bool(vol.GetMute())
+                matched.append(name)
+            if not matched:
+                raise PcControlError(
+                    f"Não achei som tocando no programa '{app}'. Ele precisa estar aberto e "
+                    "tocando algo para aparecer no mixer do Windows."
+                )
+            return VolumeResult(", ".join(sorted(set(matched))), result_level, result_muted)
+        finally:
+            try:
+                comtypes.CoUninitialize()
+            except Exception:
+                pass
+
+    # ── Spotify now playing ──────────────────────────────────────────
+    def now_playing(self) -> Optional[str]:
+        try:
+            import ctypes
+            from ctypes import wintypes
+            import psutil
+        except ImportError:
+            return None
+        pids = set()
+        for proc in psutil.process_iter(["pid", "name"]):
+            if (proc.info.get("name") or "").lower() == "spotify.exe":
+                pids.add(proc.info["pid"])
+        if not pids:
+            return None
+        user32 = ctypes.windll.user32
+        titles: List[str] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _enum(hwnd, _lparam):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in pids and user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    titles.append(buf.value)
+            return True
+
+        user32.EnumWindows(_enum, 0)
+        return spotify_track_from_titles(titles)
+
+    # ── URIs ─────────────────────────────────────────────────────────
+    def open_uri(self, uri: str) -> bool:
+        try:
+            os.startfile(uri)  # type: ignore[attr-defined]
+            return True
+        except OSError:
+            return False
+
+    # ── fullscreen detection ─────────────────────────────────────────
+    def foreground_is_fullscreen(self) -> bool:
+        try:
+            import ctypes
+            from ctypes import wintypes
+        except ImportError:
+            return False
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd or hwnd in (user32.GetDesktopWindow(), user32.GetShellWindow()):
+            return False
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):
+            return False
+        rect = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        monitor = user32.MonitorFromWindow(hwnd, 2)
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return False
+        m = info.rcMonitor
+        return (rect.left <= m.left and rect.top <= m.top
+                and rect.right >= m.right and rect.bottom >= m.bottom)
+
+
+def _target_level(current: float, level: Optional[int], change: Optional[int]) -> Optional[int]:
+    if level is not None:
+        return clamp_level(level)
+    if change is not None:
+        return clamp_level(current + change)
+    return None
+
+
+def spotify_track_from_titles(titles: List[str]) -> Optional[str]:
+    """Pick "Artist - Song" out of Spotify's window titles.
+
+    Spotify names its main window after the playing track and falls back to
+    "Spotify", "Spotify Free" or "Spotify Premium" while paused.
+    """
+    for title in titles:
+        clean = title.strip()
+        if not clean or normalise_name(clean).startswith("spotify"):
+            continue
+        if " - " in clean:
+            return clean
+    return None
+
+
+_backend: Optional[PcBackend] = None
+
+
+def get_pc_backend() -> PcBackend:
+    global _backend
+    if _backend is None:
+        _backend = WindowsPcBackend() if sys.platform == "win32" else PcBackend()
+    return _backend
+
+
+def set_pc_backend(backend: Optional[PcBackend]) -> None:
+    """Replace the backend (tests) or reset it with ``None``."""
+    global _backend
+    _backend = backend
