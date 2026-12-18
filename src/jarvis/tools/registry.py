@@ -20,7 +20,9 @@ from .builtin.weather import WeatherTool
 from .builtin.time_tool import TimeTool
 from .builtin.stop import StopTool
 from .builtin.tool_search import ToolSearchTool
-from .builtin.pc_control import MediaControlTool, VolumeTool, WhatsAppTool, ReminderTool
+from .builtin.pc_control import (
+    MediaControlTool, OpenWebTool, ReminderTool, VolumeTool, WhatsAppTool,
+)
 from .types import ToolExecutionResult
 from ..config import Settings
 from .external.mcp_client import MCPClient
@@ -44,6 +46,7 @@ BUILTIN_TOOLS = {
     "toolSearchTool": ToolSearchTool(),
     # DXS edition: this PC's music, volume, WhatsApp and reminders
     "mediaControl": MediaControlTool(),
+    "openWeb": OpenWebTool(),
     "setVolume": VolumeTool(),
     "sendWhatsApp": WhatsAppTool(),
     "reminder": ReminderTool(),

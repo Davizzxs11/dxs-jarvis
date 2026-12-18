@@ -60,6 +60,13 @@ already passed today mean tomorrow.
   fuzzy match); unknown names open the message without a chat. Falls back to
   WhatsApp Web when the app is missing.
 
+- `openWeb`: opens a YouTube channel (handle read from YouTube's channel
+  search page), a YouTube video (first result, which autoplays), a YouTube or
+  Google search, a known site or any domain, in the named browser (Chrome,
+  Edge, Firefox, Opera, Brave from their install paths) or the default one.
+  Spotify, Discord, Steam and WhatsApp open as apps unless a browser is named,
+  with the site as fallback. Nothing found opens the matching search page.
+
 All Windows calls live in `jarvis/utils/windows_pc.py`; other platforms get a
 backend that reports the action as unsupported.
 
@@ -67,7 +74,9 @@ backend that reports the action as unsupported.
 
 Before the LLM, the reply engine checks for short Brazilian Portuguese music
 commands ("pausa", "próxima", "música anterior", "continua", "toca X", "coloca
-a playlist X", "que música é essa"), with the wake word and politeness
+a playlist X", "que música é essa") and open requests ("abre o canal X no
+YouTube no meu Chrome", "toca X no YouTube", "pesquisa X no YouTube/Google",
+"abre o Instagram", "abre site.com"), with the wake word and politeness
 stripped; the song keeps the user's own spelling, accents included. A match runs on the PC (Spotify Web API when connected, otherwise
 media keys or a Spotify search), answers in Portuguese, is spoken and added
 to the dialogue memory, and spends no model quota. Anything else goes to the

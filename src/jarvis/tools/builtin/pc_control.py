@@ -134,6 +134,53 @@ class MediaControlTool(Tool):
         return ToolExecutionResult(success=True, reply_text=f"Now playing on Spotify: {hit.label} ({hit.kind}).")
 
 
+class OpenWebTool(Tool):
+    @property
+    def name(self) -> str:
+        return "openWeb"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Open something in the user's browser on this PC: a YouTube channel, a YouTube "
+            "video, a YouTube or Google search, or a site (instagram, netflix, a domain). "
+            "Use browser 'chrome' when the user mentions Chrome. Use this instead of "
+            "webSearch whenever the user asks to OPEN or SHOW a page."
+        )
+
+    @property
+    def inputSchema(self) -> Dict[str, Any]:
+        from ...utils.web_open import KINDS
+
+        return {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": list(KINDS)},
+                "query": {"type": "string",
+                          "description": "Channel name, video/search terms, or site name/domain."},
+                "browser": {"type": "string", "enum": ["chrome", "edge", "firefox", "opera", "brave"],
+                            "description": "Only when the user names a browser."},
+            },
+            "required": ["kind", "query"],
+        }
+
+    def run(self, args: Optional[Dict[str, Any]], context: ToolContext) -> ToolExecutionResult:
+        from ...utils.web_open import KINDS, open_target
+
+        args = args or {}
+        kind = str(args.get("kind") or "site")
+        if kind not in KINDS:
+            kind = "site"
+        query = str(args.get("query") or "").strip()
+        browser = str(args.get("browser") or "").strip() or None
+        backend = get_pc_backend()
+        ok, message = open_target(kind, query, browser, backend.open_url)
+        if not ok:
+            return _fail("Could not open the browser on this PC.")
+        context.user_print(f"🌐 {message}")
+        return ToolExecutionResult(success=True, reply_text=message)
+
+
 class VolumeTool(Tool):
     @property
     def name(self) -> str:

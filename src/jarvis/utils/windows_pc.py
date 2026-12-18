@@ -100,6 +100,48 @@ class PcBackend:
     def foreground_is_fullscreen(self) -> bool:
         return False
 
+    def open_url(self, url: str, browser: Optional[str] = None) -> bool:
+        """Open a web page, in ``browser`` when it is installed."""
+        try:
+            if browser:
+                controller = webbrowser.get(browser)
+                return bool(controller.open(url))
+        except webbrowser.Error:
+            pass
+        return self.open_uri(url)
+
+
+# Spoken browser names -> install locations on Windows.
+BROWSER_PATHS = {
+    "chrome": [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+               r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+               r"%LocalAppData%\Google\Chrome\Application\chrome.exe"],
+    "edge": [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+             r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"],
+    "firefox": [r"%ProgramFiles%\Mozilla Firefox\firefox.exe",
+                r"%ProgramFiles(x86)%\Mozilla Firefox\firefox.exe"],
+    "opera": [r"%LocalAppData%\Programs\Opera GX\launcher.exe",
+              r"%LocalAppData%\Programs\Opera\launcher.exe"],
+    "brave": [r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
+              r"%LocalAppData%\BraveSoftware\Brave-Browser\Application\brave.exe"],
+}
+BROWSER_ALIASES = {
+    "chrome": "chrome", "google chrome": "chrome", "edge": "edge", "microsoft edge": "edge",
+    "firefox": "firefox", "opera": "opera", "opera gx": "opera", "brave": "brave",
+}
+
+
+def find_browser(name: str) -> Optional[str]:
+    key = BROWSER_ALIASES.get(normalise_name(name))
+    if not key:
+        return None
+    for template in BROWSER_PATHS[key]:
+        path = os.path.expandvars(template)
+        if "%" not in path and os.path.exists(path):
+            return path
+    import shutil
+    return shutil.which({"chrome": "chrome", "edge": "msedge"}.get(key, key))
+
 
 class WindowsPcBackend(PcBackend):
     supported = True
@@ -205,6 +247,17 @@ class WindowsPcBackend(PcBackend):
         return spotify_track_from_titles(titles)
 
     # ── URIs ─────────────────────────────────────────────────────────
+    def open_url(self, url: str, browser: Optional[str] = None) -> bool:
+        exe = find_browser(browser) if browser else None
+        if exe:
+            import subprocess
+            try:
+                subprocess.Popen([exe, url], close_fds=True)
+                return True
+            except OSError as exc:
+                debug_log(f"browser launch failed ({type(exc).__name__})", "pc")
+        return self.open_uri(url)
+
     def open_uri(self, uri: str) -> bool:
         try:
             os.startfile(uri)  # type: ignore[attr-defined]

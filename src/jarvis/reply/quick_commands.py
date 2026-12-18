@@ -73,6 +73,60 @@ _KIND_PREFIX = (
 )
 
 
+_OPEN = r"(?:abre|abra|abrir|entra|entre|entrar|vai|va|acessa|acesse|mostra|mostre|me mostra|me abre)"
+_SEARCH = r"(?:pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|busque|buscar)"
+_PLAYV = r"(?:toca|tocar|toque|coloca|coloque|bota|bote|poe|ponha|play|assiste|assistir|ver)"
+_YT = r"(?:\s+(?:no|do|pelo|na)\s+(?:you ?tu?be?|yo ?tu?be?|youtub|yt))"
+_BROWSER_SUFFIX = re.compile(
+    r"\s+(?:no|do|pelo|com o|usando o|usando)\s+(?:meu\s+)?"
+    r"(google chrome|chrome|edge|microsoft edge|firefox|opera gx|opera|brave|navegador)$"
+)
+_WEB_PATTERNS = (
+    (re.compile(rf"^{_OPEN}\s+(?:(?:no|o|a|um)\s+)?canal\s+(?:do |da |de |dos |das )?(?P<q>.+?){_YT}?$"),
+     "youtube_channel"),
+    (re.compile(rf"^(?:{_OPEN}|{_PLAYV})\s+(?:o |um |a |uma )?(?:video|clipe)\s+(?:do |da |de )?(?P<q>.+?){_YT}?$"),
+     "youtube_video"),
+    (re.compile(rf"^{_PLAYV}\s+(?P<q>.+?){_YT}$"), "youtube_video"),
+    (re.compile(rf"^{_SEARCH}\s+(?:por\s+)?(?P<q>.+?){_YT}$"), "youtube_search"),
+    (re.compile(rf"^{_SEARCH}\s+(?:por\s+)?(?P<q>.+?)\s+(?:no|pelo) google$"), "web_search"),
+    (re.compile(rf"^{_OPEN}\s+(?:o |a )?(?P<q>you ?tu?be?|yo ?tu?be?)$"), "youtube_home"),
+    (re.compile(rf"^{_OPEN}\s+(?P<q>.+)$"), "site"),
+)
+
+
+def parse_web(text: str) -> Optional[tuple]:
+    """Return ``(kind, query, browser)`` for open/search requests, else None."""
+    from ..utils.web_open import site_url
+
+    t = strip_addressing(text)
+    if not t or len(t) > 120:
+        return None
+    browser = None
+    m = _BROWSER_SUFFIX.search(t)
+    if m:
+        name = m.group(1)
+        browser = None if name == "navegador" else name.replace("google ", "").replace("microsoft ", "")
+        t = t[: m.start()].strip()
+    for pattern, kind in _WEB_PATTERNS:
+        match = pattern.match(t)
+        if not match:
+            continue
+        query = match.group("q").strip()
+        if kind == "youtube_home":
+            return ("site", "youtube", browser)
+        if kind == "site":
+            query = re.sub(r"^(?:o|a|os|as) ", "", query)
+            if site_url(query) is None:
+                domain = re.search(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?)", (text or "").lower())
+                if domain is None:
+                    return None  # not a site we know: let the assistant handle it
+                query = domain.group(1)
+            return ("site", query, browser)
+        if query:
+            return (kind, query, browser)
+    return None
+
+
 def parse_command(text: str) -> Optional[tuple]:
     """Return ``(action, query, kind)`` or None when it is not a music command."""
     t = strip_addressing(text)
@@ -135,7 +189,17 @@ def original_words(text: str, normalised_tail: str) -> str:
 
 def try_quick_command(text: str, cfg, *, backend=None,
                       client_factory: Optional[Callable] = None) -> Optional[str]:
-    """Run a recognised music command; returns the reply, or None to use the LLM."""
+    """Run a recognised music or web command; returns the reply, or None to use the LLM."""
+    web = parse_web(text)
+    if web is not None:
+        from ..utils.web_open import open_target
+        from ..utils.windows_pc import get_pc_backend
+
+        kind, query, browser = web
+        debug_log(f"quick web command: {kind}", "reply")
+        pc = backend or get_pc_backend()
+        ok, message = open_target(kind, query, browser, pc.open_url)
+        return message if ok else "Não consegui abrir o navegador."
     parsed = parse_command(text)
     if parsed is None:
         return None
