@@ -7,6 +7,7 @@ Handles memory enrichment, tool planning and execution.
 from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
 import json
+import os
 from hashlib import sha256
 from contextlib import closing
 
@@ -650,6 +651,27 @@ _DIGEST_SKIP_TOOLS = frozenset({
 })
 
 
+_VOICE_LANGUAGES = {"en": "English", "pt": "Brazilian Portuguese"}
+
+
+def tts_reply_language(cfg) -> Optional[str]:
+    """Language replies must use so the configured voice can speak them.
+
+    Chatterbox speaks English only. Piper speaks the language of its voice
+    model, named like ``pt_BR-faber-medium``. Unknown voices impose nothing.
+    """
+    engine_name = getattr(cfg, "tts_engine", "piper")
+    if engine_name == "chatterbox":
+        return "English"
+    if engine_name != "piper":
+        return None
+    from ..output.tts import PIPER_DEFAULT_VOICE
+
+    model_path = getattr(cfg, "tts_piper_model_path", None)
+    voice = os.path.basename(model_path) if isinstance(model_path, str) and model_path else PIPER_DEFAULT_VOICE
+    return _VOICE_LANGUAGES.get(voice[:2].lower())
+
+
 def _maybe_digest_tool_result(
     cfg,
     query: str,
@@ -1019,6 +1041,26 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
 
     # Step 1: Redact sensitive information
     redacted = redact(text)
+
+    # DXS edition: short music commands run on the PC without the LLM.
+    from .quick_commands import try_quick_command
+    try:
+        quick_reply = try_quick_command(text, cfg)
+    except Exception as e:
+        debug_log(f"quick command raised: {type(e).__name__}", "reply")
+        quick_reply = None
+    if quick_reply:
+        if not quiet:
+            print(f"\n🤖 Jarvis\n  {_indent_text(quick_reply)}\n", flush=True)
+        if tts is not None and getattr(tts, "enabled", False):
+            tts.speak(quick_reply)
+        if dialogue_memory is not None:
+            try:
+                dialogue_memory.add_message("user", redacted)
+                dialogue_memory.add_message("assistant", quick_reply)
+            except Exception as e:
+                debug_log(f"dialogue memory error: {e}", "memory")
+        return quick_reply
     transcript_context = speech_context.render() if speech_context else ""
     context_signature = sha256(transcript_context.encode()).hexdigest() if transcript_context else ""
 
@@ -1721,13 +1763,12 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
         # Add model-size-appropriate prompt components
         guidance.extend(prompts.to_list())
 
-        # Both current TTS engines (Piper, Chatterbox) only support English.
-        # Responding in another language would produce garbled audio.
-        # Remove this constraint when a multilingual TTS engine is added.
-        tts_engine = getattr(cfg, 'tts_engine', 'piper')
-        if tts_engine in ('piper', 'chatterbox'):
+        # Speech must match the voice: replies follow the language of the
+        # configured TTS voice (DXS edition: Brazilian Portuguese Piper voice).
+        reply_language = tts_reply_language(cfg)
+        if reply_language:
             guidance.append(
-                "Always respond in English regardless of the language the user speaks in."
+                f"Always respond in {reply_language} regardless of the language the user speaks in."
             )
 
         if transcript_context:

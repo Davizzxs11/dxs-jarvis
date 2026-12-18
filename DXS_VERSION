@@ -1,3 +1,4 @@
-1.1.1
-- Pedir pra tocar sempre tenta dar play no Spotify (antes as vezes so pesquisava).
-- Se o Spotify nao estiver conectado, o log avisa: menu > Conectar Spotify.
+1.2.0
+- Respostas em portugues (antes vinham em ingles).
+- Pausar, proxima, anterior, continuar e "toca tal musica" funcionam na hora, sem gastar a IA.
+- Animacao na barra enquanto a musica toca: disco girando, equalizador e o nome da musica.

@@ -75,12 +75,52 @@ def weather_symbol(code: Optional[int], is_day: bool = True) -> str:
     return "☁"
 
 
-def notch_size(progress: float) -> tuple[int, int]:
-    """Window size for an expansion progress in [0, 1]."""
+def notch_size(progress: float, music: float = 0.0) -> tuple[int, int]:
+    """Window size for an expansion progress in [0, 1].
+
+    ``music`` in [0, 1] widens the collapsed bar while a song plays.
+    """
     progress = max(0.0, min(1.0, progress))
-    width = 232 + (440 - 232) * progress
+    music = max(0.0, min(1.0, music))
+    collapsed = 232 + (350 - 232) * music
+    width = collapsed + (440 - collapsed) * progress
     height = 38 + (168 - 38) * progress
     return int(round(width)), int(round(height))
+
+
+def song_title(track: str) -> str:
+    """'Artist - Song' -> 'Song' (Spotify window titles use ' - ')."""
+    return track.split(" - ", 1)[1].strip() if " - " in track else track
+
+
+def equaliser_levels(t: float, bars: int = 4) -> list[float]:
+    """Smooth pseudo-random bar heights in [0.15, 1] for the music animation."""
+    levels = []
+    for i in range(bars):
+        a = math.sin(t * (5.1 + 1.7 * i) + i * 1.3)
+        b = math.sin(t * (8.3 + 0.9 * i) + i * 2.1)
+        c = math.sin(t * (2.2 + 0.4 * i) + i)
+        value = 0.55 + 0.25 * a + 0.12 * b + 0.08 * c
+        levels.append(max(0.15, min(1.0, value)))
+    return levels
+
+
+def centre_phase(t: float, period: float = 12.0) -> float:
+    """Collapsed centre text while music plays: 0 = clock, 1 = song.
+
+    Shows the clock for half the period and the song for the other half,
+    with 0.5 s cross-fades.
+    """
+    phase = t % period
+    half = period / 2
+    fade = 0.5
+    if phase < half - fade:
+        return 0.0
+    if phase < half:
+        return (phase - (half - fade)) / fade
+    if phase < period - fade:
+        return 1.0
+    return 1.0 - (phase - (period - fade)) / fade
 
 
 def elide(text: str, limit: int) -> str:
@@ -240,6 +280,12 @@ class NotchWindow(QWidget):
         if self._reminders is not None:
             self._reminders.due.connect(self.show_alert)
 
+        self._music = 0.0
+        self._music_anim = QVariantAnimation(self)
+        self._music_anim.setDuration(420)
+        self._music_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._music_anim.valueChanged.connect(self._apply_music)
+
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(240)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -286,9 +332,22 @@ class NotchWindow(QWidget):
         self._tray_menu = menu
 
     # ── geometry ─────────────────────────────────────────────────────
+    def _apply_music(self, value) -> None:
+        self._music = float(value)
+        self._apply_progress(self._progress)
+
+    def _set_music_playing(self, playing: bool) -> None:
+        target = 1.0 if playing else 0.0
+        if abs(self._music - target) < 0.001:
+            return
+        self._music_anim.stop()
+        self._music_anim.setStartValue(self._music)
+        self._music_anim.setEndValue(target)
+        self._music_anim.start()
+
     def _apply_progress(self, value) -> None:
         self._progress = float(value)
-        width, height = notch_size(self._progress)
+        width, height = notch_size(self._progress, self._music)
         screen = self.screen() or QApplication.primaryScreen()
         if screen is not None:
             geo = screen.geometry()
@@ -387,6 +446,7 @@ class NotchWindow(QWidget):
 
     def _on_pc_polled(self, track, fullscreen: bool) -> None:
         self._track = track
+        self._set_music_playing(bool(track))
         suppress = bool(fullscreen and self.hide_in_fullscreen and not self._alert_active())
         if suppress != self._suppressed_by_fullscreen:
             self._suppressed_by_fullscreen = suppress
@@ -436,7 +496,13 @@ class NotchWindow(QWidget):
 
         p.fillPath(shape, QColor(8, 9, 12, 246))
         edge = QColor(self.accent)
-        edge.setAlpha(200 if (self._active() or self._alert_active()) else 70)
+        if self._active() or self._alert_active():
+            edge.setAlpha(200)
+        elif self._music > 0.01:
+            t = _time.monotonic() - self._started
+            edge.setAlpha(int(70 + 90 * self._music * (0.5 + 0.5 * math.sin(t * 2.4))))
+        else:
+            edge.setAlpha(70)
         p.setPen(QPen(edge, 1.2))
         p.drawPath(shape)
 
@@ -458,15 +524,97 @@ class NotchWindow(QWidget):
         p.setPen(self.accent)
         p.drawText(QRectF(16, 0, 40, 38), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "DXS")
 
-        # Clock
+        t = _time.monotonic() - self._started
+        music = self._music if self._track else 0.0
+
+        # Spinning record next to the mark while music plays
+        if music > 0.01:
+            p.setOpacity(music)
+            self._paint_record(p, QPointF(60, y_mid), t)
+            p.setOpacity(1.0)
+
+        # Centre: the clock, alternating with the song while it plays (collapsed)
         clock = QFont("Segoe UI", 11)
         clock.setBold(True)
+        song_weight = centre_phase(t) * music * (1.0 - min(1.0, self._progress * 3))
         p.setFont(clock)
         p.setPen(QColor(COLORS["text_primary"]))
-        p.drawText(QRectF(0, 0, w, 38), Qt.AlignmentFlag.AlignCenter, now.strftime("%H:%M"))
+        if song_weight < 1.0:
+            p.setOpacity(1.0 - song_weight)
+            p.drawText(QRectF(0, 0, w, 38), Qt.AlignmentFlag.AlignCenter, now.strftime("%H:%M"))
+        if song_weight > 0.0 and self._track:
+            p.setOpacity(song_weight)
+            self._paint_marquee(p, QRectF(78, 0, w - 156, 38), song_title(self._track), t)
+        p.setOpacity(1.0)
 
-        # State indicator on the right
-        self._paint_indicator(p, QPointF(w - 30, y_mid))
+        # Right: Jarvis activity wins; otherwise the music equaliser
+        if self._state != JarvisState.IDLE or music <= 0.01:
+            self._paint_indicator(p, QPointF(w - 30, y_mid))
+        else:
+            self._paint_equaliser(p, QPointF(w - 30, y_mid), t, music)
+
+    def _paint_record(self, p: QPainter, centre: QPointF, t: float) -> None:
+        r = 8.0
+        p.save()
+        p.translate(centre)
+        p.rotate((t * 140) % 360)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(28, 28, 34))
+        p.drawEllipse(QPointF(0, 0), r, r)
+        groove = QColor(255, 255, 255, 40)
+        p.setPen(QPen(groove, 0.8))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(0, 0), r - 2.5, r - 2.5)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.accent)
+        p.drawEllipse(QPointF(0, 0), 3.0, 3.0)
+        p.setBrush(QColor(255, 255, 255, 170))
+        p.drawEllipse(QPointF(r - 3.2, 0), 1.1, 1.1)  # shine that shows the spin
+        p.restore()
+
+    def _paint_equaliser(self, p: QPainter, centre: QPointF, t: float, strength: float) -> None:
+        top = QColor(self.accent).lighter(135)
+        p.setPen(Qt.PenStyle.NoPen)
+        for i, level in enumerate(equaliser_levels(t)):
+            bar_h = (3 + 14 * level) * strength
+            x = centre.x() - 9 + i * 5.5
+            rect = QRectF(x - 1.6, centre.y() + 8 - bar_h, 3.2, bar_h)
+            grad = QLinearGradient(rect.bottomLeft(), rect.topLeft())
+            grad.setColorAt(0.0, self.accent)
+            grad.setColorAt(1.0, top)
+            p.setBrush(grad)
+            p.drawRoundedRect(rect, 1.4, 1.4)
+
+    def _paint_marquee(self, p: QPainter, area: QRectF, text: str, t: float,
+                       centred: bool = True) -> None:
+        font = QFont("Segoe UI", 10)
+        font.setBold(True)
+        p.setFont(font)
+        width = p.fontMetrics().horizontalAdvance(text)
+        p.save()
+        p.setClipRect(area)
+        if width <= area.width():
+            align = Qt.AlignmentFlag.AlignCenter if centred else (
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+            p.drawText(area, align, text)
+        else:
+            gap = 40.0
+            span = width + gap
+            offset = (t * 32.0) % span
+            for k in (0, 1):
+                p.drawText(QRectF(area.left() - offset + k * span, area.top(), width + 2, area.height()),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+            # Soft edges so the scrolling text fades in and out
+            base = QColor(8, 9, 12, 246) if self._progress < 0.35 else QColor(22, 23, 27)
+            clear = QColor(base)
+            clear.setAlpha(0)
+            for left_edge in (True, False):
+                x0 = area.left() if left_edge else area.right() - 18
+                fade = QLinearGradient(x0, 0, x0 + 18, 0)
+                fade.setColorAt(0.0 if left_edge else 1.0, base)
+                fade.setColorAt(1.0 if left_edge else 0.0, clear)
+                p.fillRect(QRectF(x0, area.top(), 18, area.height()), fade)
+        p.restore()
 
     def _paint_indicator(self, p: QPainter, centre: QPointF) -> None:
         t = _time.monotonic() - self._started
@@ -490,10 +638,6 @@ class NotchWindow(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(colour)
             p.drawEllipse(centre, 4.0, 4.0)
-        if self._track and self._progress < 0.35 and self._state == JarvisState.IDLE:
-            p.setPen(QColor(COLORS["text_secondary"]))
-            p.setFont(QFont("Segoe UI Symbol", 10))
-            p.drawText(QRectF(centre.x() - 34, 0, 18, 38), Qt.AlignmentFlag.AlignCenter, "♪")
 
     def _paint_panel(self, p: QPainter, w: float, h: float) -> None:
         left, right = 22.0, w - 22.0
@@ -542,8 +686,17 @@ class NotchWindow(QWidget):
         else:
             p.setFont(body)
             p.setPen(QColor(COLORS["text_primary"] if self._track else COLORS["text_muted"]))
-            label = f"♪  {elide(self._track, 34)}" if self._track else "♪  Nada tocando no Spotify"
-            p.drawText(row2.adjusted(14, 0, -110, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+            if self._track:
+                self._paint_equaliser(p, QPointF(row2.left() + 22, row2.center().y()),
+                                      _time.monotonic() - self._started, 1.0)
+                p.setFont(body)
+                p.setPen(QColor(COLORS["text_primary"]))
+                self._paint_marquee(p, row2.adjusted(40, 0, -112, 0), self._track,
+                                    _time.monotonic() - self._started, centred=False)
+            else:
+                p.drawText(row2.adjusted(14, 0, -110, 0),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                           "♪  Nada tocando no Spotify")
             glyphs = {"previous": "⏮", "play_pause": "⏯", "next": "⏭"}
             p.setFont(QFont("Segoe UI Symbol", 13))
             for i, action in enumerate(self._BUTTONS):

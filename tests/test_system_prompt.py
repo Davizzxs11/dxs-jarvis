@@ -1,3 +1,4 @@
+import pytest
 """Tests for the unified persona system prompt.
 
 The persona should match the user's configured wake word so renaming the
@@ -34,3 +35,18 @@ def test_dxs_prompt_answers_in_brazilian_portuguese():
     prompt = build_system_prompt("Jarvis")
     assert "Brazilian Portuguese" in prompt
     assert "WhatsApp" in prompt
+
+
+@pytest.mark.parametrize("engine_name,model_path,expected", [
+    ("piper", None, "Brazilian Portuguese"),
+    ("piper", "C:/voices/pt_BR-faber-medium.onnx", "Brazilian Portuguese"),
+    ("piper", "/voices/en_GB-alan-medium.onnx", "English"),
+    ("piper", "/voices/de_DE-thorsten-medium.onnx", None),
+    ("chatterbox", None, "English"),
+])
+def test_reply_language_follows_the_voice(engine_name, model_path, expected):
+    from types import SimpleNamespace
+    from jarvis.reply.engine import tts_reply_language
+
+    cfg = SimpleNamespace(tts_engine=engine_name, tts_piper_model_path=model_path)
+    assert tts_reply_language(cfg) == expected

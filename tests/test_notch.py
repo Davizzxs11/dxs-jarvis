@@ -89,3 +89,47 @@ def test_expanded_notch_offers_media_buttons(qapp, tmp_path):
     finally:
         set_pc_backend(None)
     assert fake.keys == ["next"]
+
+
+def test_music_widens_the_collapsed_bar_only():
+    from desktop_app.notch import notch_size
+
+    assert notch_size(0.0, music=1.0)[0] > notch_size(0.0)[0]
+    assert notch_size(1.0, music=1.0) == notch_size(1.0)
+
+
+def test_equaliser_moves_and_stays_in_range():
+    from desktop_app.notch import equaliser_levels
+
+    a, b = equaliser_levels(1.0), equaliser_levels(1.3)
+    assert a != b
+    assert all(0.15 <= v <= 1.0 for v in a + b)
+
+
+def test_centre_alternates_between_clock_and_song():
+    from desktop_app.notch import centre_phase
+
+    assert centre_phase(1.0) == 0.0
+    assert centre_phase(8.0) == 1.0
+    assert 0.0 < centre_phase(5.75) < 1.0
+
+
+def test_playing_song_animates_the_notch(qapp):
+    from desktop_app.notch import NotchWindow, notch_size
+
+    notch = NotchWindow()
+    notch._on_pc_polled("Matuê - Máquina do Tempo", False)
+    notch._music_anim.setCurrentTime(notch._music_anim.duration())
+    notch.grab()
+
+    assert notch.width() == notch_size(0.0, music=1.0)[0]
+    notch._on_pc_polled(None, False)
+    notch._music_anim.setCurrentTime(notch._music_anim.duration())
+    assert notch.width() == notch_size(0.0)[0]
+
+
+def test_song_title_drops_the_artist():
+    from desktop_app.notch import song_title
+
+    assert song_title("Matuê - Máquina do Tempo") == "Máquina do Tempo"
+    assert song_title("Sem separador") == "Sem separador"

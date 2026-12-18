@@ -217,6 +217,23 @@ class SpotifyClient:
             raise SpotifyError("NO_DEVICE")
         raise SpotifyError(f"O Spotify não deu play ({_reason(resp)}).")
 
+    def _player_command(self, method: str, path: str) -> None:
+        resp = self._call(method, path)
+        if resp.status_code in (200, 202, 204):
+            return
+        reason = _error_reason(resp)
+        if reason == "PREMIUM_REQUIRED":
+            raise SpotifyError("O Spotify só deixa controlar por programa em conta Premium.")
+        if resp.status_code == 404 or reason == "NO_ACTIVE_DEVICE":
+            raise SpotifyError("NO_DEVICE")
+        raise SpotifyError(f"O Spotify não obedeceu ({_reason(resp)}).")
+
+    def pause(self) -> None:
+        self._player_command("PUT", "/me/player/pause")
+
+    def resume(self) -> None:
+        self._player_command("PUT", "/me/player/play")
+
     def play_query(self, query: str, kind: str = "track",
                    open_app: Optional[Callable[[], bool]] = None,
                    sleep: Callable[[float], None] = time.sleep,

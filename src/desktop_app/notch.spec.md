@@ -14,6 +14,13 @@ the Portuguese date, the current weather for the detected location
 play/pause and next buttons, the activity label and the next reminder. It
 collapses shortly after the pointer leaves.
 
+While Spotify plays (its window title holds the track) the collapsed bar
+widens, a record spins beside the DXS mark, an equaliser animates on the
+right (Jarvis activity takes that spot while it listens, thinks or speaks)
+and the centre alternates every six seconds between the clock and the song
+title, scrolling with faded edges when it does not fit. The border pulses
+softly. The expanded panel shows the equaliser beside the scrolling track.
+
 `notch_enabled` creates it at launch and it replaces the floating face; the
 tray offers "Mostrar barra DXS" to bring it back. `notch_accent_colour`
 accepts `#rrggbb` and falls back to the DXS violet. With
@@ -49,6 +56,21 @@ already passed today mean tomorrow.
 
 All Windows calls live in `jarvis/utils/windows_pc.py`; other platforms get a
 backend that reports the action as unsupported.
+
+## Quick music commands (`jarvis/reply/quick_commands.py`)
+
+Before the LLM, the reply engine checks for short Brazilian Portuguese music
+commands ("pausa", "próxima", "música anterior", "continua", "toca X", "coloca
+a playlist X", "que música é essa"), with the wake word and politeness
+stripped. A match runs on the PC (Spotify Web API when connected, otherwise
+media keys or a Spotify search), answers in Portuguese, is spoken and added
+to the dialogue memory, and spends no model quota. Anything else goes to the
+LLM unchanged.
+
+## Reply language
+
+Replies follow the configured voice: a Piper voice named `pt_BR-…` makes
+replies Brazilian Portuguese, `en_…` English; Chatterbox is English.
 
 ## Groq
 

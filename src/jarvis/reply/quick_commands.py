@@ -1,0 +1,164 @@
+"""DXS edition: music commands answered on the PC, without the LLM.
+
+"pausa", "próxima", "toca Matuê É Sal" and similar short commands are
+recognised here (Brazilian Portuguese, plus a few English words) and run
+straight away. They answer instantly, work when the hosted model's quota is
+used up, and spend no tokens. Anything that is not clearly one of these
+commands returns None and goes through the normal reply engine.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Callable, Optional
+from urllib.parse import quote
+
+from ..debug import debug_log
+
+_WAKE = r"(?:ei|hey|oi|ok|e ai|eai)?\s*(?:jarvis|jarves|jarbas|jarvi)\b"
+_POLITE = r"(?:por favor|pfv|pf|pra mim|para mim|ai|aí|agora|rapidinho)"
+
+
+def normalise(text: str) -> str:
+    """Lowercase, no accents, no punctuation, single spaces."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+    plain = re.sub(r"[^\w\s]", " ", plain)
+    return re.sub(r"\s+", " ", plain).strip()
+
+
+def strip_addressing(text: str) -> str:
+    """Remove the wake word and politeness around the command."""
+    t = normalise(text)
+    t = re.sub(rf"^{_WAKE}\s*", "", t)
+    t = re.sub(rf"\s*\b{_WAKE}$", "", t)
+    for _ in range(2):
+        t = re.sub(rf"^{_POLITE}\s+", "", t)
+        t = re.sub(rf"\s+{_POLITE}$", "", t)
+    return t.strip()
+
+
+_MUSIC = r"(?:a |o |essa |esse |esta |este )?(?:musica|som|spotify|faixa|playlist|video)?"
+
+_PAUSE = re.compile(rf"^(?:pausa|pausar|pause|pausa ai|para|parar|pare|silencio)\s*{_MUSIC}$")
+_RESUME = re.compile(
+    rf"^(?:continua|continuar|continue|despausa|despausar|retoma|retomar|play|"
+    rf"volta a tocar|solta o som|toca|tocar)\s*{_MUSIC}$"
+)
+_NEXT = re.compile(rf"^(?:proxima|proximo|pula|pular|passa|passar|avanca|avancar|next|skip)\s*{_MUSIC}$"
+                   r"|^(?:proxima|outra) (?:musica|faixa)$")
+_PREVIOUS = re.compile(
+    rf"^(?:anterior|volta|voltar|previous)\s*{_MUSIC}(?: anterior)?$|^(?:musica|faixa) anterior$"
+)
+_NOW_PLAYING = re.compile(
+    r"^(?:que|qual) (?:musica|som) (?:e essa|e esse|ta tocando|esta tocando|e)$|^o que (?:ta|esta) tocando$"
+)
+_PLAY = re.compile(
+    r"^(?:toca|tocar|toque|coloca|colocar|coloque|bota|botar|bote|poe|por|ponha|play|escutar|ouvir)\s+(.+)$"
+)
+_GENERIC = {"musica", "uma musica", "alguma musica", "algo", "alguma coisa", "um som", "som",
+            "a musica", "o som", "spotify", "o spotify"}
+_KIND_PREFIX = (
+    (re.compile(r"^(?:a |uma )?playlist (?:de |do |da )?"), "playlist"),
+    (re.compile(r"^(?:o |um )?(?:album|disco) (?:de |do |da )?"), "album"),
+    (re.compile(r"^(?:o |a )?(?:artista|cantor|cantora|banda) "), "artist"),
+    (re.compile(r"^(?:a |uma )?(?:musica|cancao|faixa) (?:de |do |da )?"), "track"),
+)
+
+
+def parse_command(text: str) -> Optional[tuple]:
+    """Return ``(action, query, kind)`` or None when it is not a music command."""
+    t = strip_addressing(text)
+    if not t or len(t) > 90:
+        return None
+    if _NOW_PLAYING.match(t):
+        return ("now_playing", "", "")
+    if _PAUSE.match(t):
+        return ("pause", "", "")
+    if _NEXT.match(t):
+        return ("next", "", "")
+    if _PREVIOUS.match(t):
+        return ("previous", "", "")
+    if _RESUME.match(t):
+        return ("resume", "", "")
+    m = _PLAY.match(t)
+    if not m:
+        return None
+    rest = re.sub(r"\s+(?:no|do|pelo) spotify$", "", m.group(1)).strip()
+    if rest in _GENERIC:
+        return ("resume", "", "")
+    kind = "track"
+    for pattern, name in _KIND_PREFIX:
+        if pattern.match(rest):
+            kind = name
+            rest = pattern.sub("", rest, count=1).strip()
+            break
+    if not rest:
+        return ("resume", "", "")
+    return ("play", rest, kind)
+
+
+def try_quick_command(text: str, cfg, *, backend=None,
+                      client_factory: Optional[Callable] = None) -> Optional[str]:
+    """Run a recognised music command; returns the reply, or None to use the LLM."""
+    parsed = parse_command(text)
+    if parsed is None:
+        return None
+    action, query, kind = parsed
+    debug_log(f"quick command: {action}", "reply")
+
+    from ..utils.spotify_api import SpotifyAuthError, SpotifyClient, SpotifyError, token_path
+    from ..utils.windows_pc import PcControlError, get_pc_backend
+
+    backend = backend or get_pc_backend()
+    if client_factory is None:
+        client_factory = lambda: SpotifyClient(  # noqa: E731
+            getattr(cfg, "spotify_client_id", "") or "", token_path(cfg))
+    client = client_factory()
+    connected = client.is_connected()
+
+    def media_key(key: str, done: str) -> str:
+        try:
+            backend.media_key(key)
+        except PcControlError as exc:
+            return str(exc)
+        return done
+
+    try:
+        if action == "now_playing":
+            track = backend.now_playing()
+            return f"Tocando agora: {track}." if track else "Nada tocando no Spotify agora."
+        if action == "next":
+            return media_key("next", "Próxima.")
+        if action == "previous":
+            return media_key("previous", "Voltando a anterior.")
+        if action == "pause":
+            if connected:
+                client.pause()
+                return "Pausado."
+            return media_key("play_pause", "Pausado.")
+        if action == "resume":
+            if connected:
+                client.resume()
+                return "Voltando a tocar."
+            return media_key("play_pause", "Voltando a tocar.")
+        # play
+        if not connected:
+            backend.open_uri(f"spotify:search:{quote(query)}")
+            return ("Abri a busca no Spotify. Pra eu tocar direto, conecte o Spotify: "
+                    "botão direito na barra > Conectar Spotify.")
+        hit = client.play_query(query, kind, open_app=lambda: backend.open_uri("spotify:"))
+        print(f"  🎵 Tocando: {hit.label}", flush=True)
+        return f"Tocando {hit.label}."
+    except SpotifyAuthError as exc:
+        return f"{exc} Botão direito na barra > Conectar Spotify."
+    except SpotifyError as exc:
+        if str(exc) == "NO_DEVICE":
+            if action in ("pause", "resume"):
+                return media_key("play_pause", "Pausado." if action == "pause" else "Voltando a tocar.")
+            return "O Spotify não achou onde tocar. Abra o app e peça de novo."
+        return str(exc)
+    except Exception as exc:  # network
+        debug_log(f"quick command failed: {type(exc).__name__}", "reply")
+        return "Não consegui falar com o Spotify agora. Confira a internet."
