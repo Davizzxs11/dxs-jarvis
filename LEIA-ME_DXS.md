@@ -22,6 +22,10 @@ Seu assistente de voz no PC, baseado no projeto aberto [isair/jarvis](https://gi
 - "Jarvis, manda no WhatsApp pra minha mãe que eu chego às 8"
 - "Jarvis, me lembra de tomar água daqui a 30 minutos" · "quais são meus lembretes?"
 
+## Spotify (tocar a música que você pedir)
+
+Com conta **Premium**, o Jarvis dá play direto. Conecte uma vez: botão direito na barra → **🎵 Conectar Spotify** e siga os 5 passos da janela (criar um app grátis no painel do Spotify, colar o Redirect URI `http://127.0.0.1:8765/callback`, copiar o Client ID e clicar em Conectar). A conexão vale por 6 meses; quando expirar, o Jarvis avisa e você conecta de novo.
+
 ## A barra no topo
 
 Passe o mouse na barra para ver a data, o clima, a música do Spotify (com botões) e o próximo lembrete. Ela some sozinha quando um jogo ou vídeo está em tela cheia. Clique com o botão direito para o menu.
@@ -39,7 +43,7 @@ Clique com o botão direito no ícone do Jarvis perto do relógio do Windows e a
 
 ## Limites
 
-- Música: os comandos de tocar/pausar/próxima funcionam em qualquer player. "Toca tal música" abre a busca no Spotify; você clica para tocar.
+- Música: pausar/próxima/anterior funcionam em qualquer player. "Toca tal música" precisa do Spotify Premium conectado; sem conectar, ele só abre a busca.
 - WhatsApp: a mensagem abre pronta, você aperta Enter para enviar.
 - A Groq grátis tem limite diário. Quando o modelo principal bate o limite, o Jarvis passa sozinho para um modelo menor.
 - A memória de longo prazo usa busca por palavras (a Groq não tem "embeddings").

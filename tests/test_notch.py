@@ -9,13 +9,6 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-@pytest.fixture
-def qapp():
-    from PyQt6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_portuguese_date():
     from desktop_app.notch import format_date_pt
 

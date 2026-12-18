@@ -7,13 +7,6 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-@pytest.fixture
-def qapp():
-    from PyQt6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_accepted_key_is_saved(qapp):
     from desktop_app.dxs_key_dialog import GroqKeyDialog
 

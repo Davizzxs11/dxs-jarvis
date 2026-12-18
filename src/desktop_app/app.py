@@ -1975,6 +1975,10 @@ class JarvisSystemTray:
         self.notch_action.triggered.connect(self.show_notch)
         self.menu.addAction(self.notch_action)
 
+        self.spotify_action = QAction("🎵 Conectar Spotify")
+        self.spotify_action.triggered.connect(self.show_spotify_connect)
+        self.menu.addAction(self.spotify_action)
+
         # Face window action
         self.face_action = QAction("👤 Show Face")
         self.face_action.triggered.connect(self.show_face_window)
@@ -2378,6 +2382,10 @@ class JarvisSystemTray:
                                             reminder_watcher=self.reminder_watcher)
             self.notch_window.set_tray_menu(self.menu)
         self.notch_window.show()
+
+    def show_spotify_connect(self) -> None:
+        from desktop_app.spotify_connect import SpotifyConnectDialog
+        SpotifyConnectDialog().exec()
 
     def _on_reminder_due(self, text: str) -> None:
         """Alert for a due reminder: sound, notification and the notch."""

@@ -1,0 +1,276 @@
+"""Spotify Web API for the DXS edition: search and start playback.
+
+Uses the user's own Spotify developer app (Client ID only, Authorization Code
+with PKCE, redirect ``http://127.0.0.1:8765/callback``). Playback control
+needs a Premium account. Tokens live next to the Jarvis database in
+``spotify_token.json``; refresh tokens expire after six months, so an
+``invalid_grant`` discards the token and asks the user to connect again.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, List, Optional
+from urllib.parse import urlencode
+
+import requests
+
+from ..debug import debug_log
+
+AUTH_URL = "https://accounts.spotify.com/authorize"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+API = "https://api.spotify.com/v1"
+REDIRECT_PORT = 8765
+REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/callback"
+SCOPES = "user-modify-playback-state user-read-playback-state user-read-currently-playing"
+DASHBOARD_URL = "https://developer.spotify.com/dashboard"
+
+KINDS = ("track", "playlist", "album", "artist")
+
+
+class SpotifyError(RuntimeError):
+    """User-facing failure (message in Portuguese)."""
+
+
+class SpotifyAuthError(SpotifyError):
+    """The user must connect (or reconnect) Spotify."""
+
+
+@dataclass
+class SearchHit:
+    kind: str
+    uri: str
+    name: str
+    subtitle: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} - {self.subtitle}" if self.subtitle else self.name
+
+
+def token_path(cfg=None) -> Path:
+    db_path = getattr(cfg, "db_path", None) if cfg is not None else None
+    if not db_path:
+        from ..config import load_settings
+        db_path = load_settings().db_path
+    return Path(os.path.expanduser(str(db_path))).parent / "spotify_token.json"
+
+
+# ── PKCE ────────────────────────────────────────────────────────────────
+
+def make_verifier() -> str:
+    return secrets.token_urlsafe(64)[:96]
+
+
+def challenge_for(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def build_auth_url(client_id: str, verifier: str, state: str) -> str:
+    return AUTH_URL + "?" + urlencode({
+        "client_id": client_id,
+        "response_type": "code",
+        "redirect_uri": REDIRECT_URI,
+        "code_challenge_method": "S256",
+        "code_challenge": challenge_for(verifier),
+        "scope": SCOPES,
+        "state": state,
+    })
+
+
+# ── client ──────────────────────────────────────────────────────────────
+
+class SpotifyClient:
+    def __init__(self, client_id: str, path: Path, http=requests,
+                 clock: Callable[[], float] = time.time):
+        self.client_id = (client_id or "").strip()
+        self.path = Path(path)
+        self.http = http
+        self.clock = clock
+
+    # tokens
+    def _load(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        os.replace(tmp, self.path)
+
+    def disconnect(self) -> None:
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+    def is_connected(self) -> bool:
+        return bool(self.client_id and self._load().get("refresh_token"))
+
+    def _store_token_response(self, payload: dict, previous_refresh: str = "") -> None:
+        self._save({
+            "access_token": payload["access_token"],
+            "refresh_token": payload.get("refresh_token") or previous_refresh,
+            "expires_at": self.clock() + float(payload.get("expires_in", 3600)) - 60,
+        })
+
+    def exchange_code(self, code: str, verifier: str) -> None:
+        resp = self.http.post(TOKEN_URL, data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": REDIRECT_URI,
+            "client_id": self.client_id,
+            "code_verifier": verifier,
+        }, timeout=15)
+        if resp.status_code != 200:
+            raise SpotifyAuthError(f"O Spotify recusou a conexão ({_reason(resp)}).")
+        self._store_token_response(resp.json())
+
+    def _access_token(self) -> str:
+        if not self.client_id:
+            raise SpotifyAuthError("Falta o Client ID do Spotify (Settings > DXS).")
+        data = self._load()
+        if not data.get("refresh_token"):
+            raise SpotifyAuthError("O Spotify ainda não está conectado.")
+        if data.get("access_token") and float(data.get("expires_at", 0)) > self.clock():
+            return data["access_token"]
+        resp = self.http.post(TOKEN_URL, data={
+            "grant_type": "refresh_token",
+            "refresh_token": data["refresh_token"],
+            "client_id": self.client_id,
+        }, timeout=15)
+        if resp.status_code != 200:
+            if _error_code(resp) == "invalid_grant":
+                self.disconnect()
+                raise SpotifyAuthError("A conexão com o Spotify expirou. Conecte de novo.")
+            raise SpotifyError(f"O Spotify não renovou o acesso ({_reason(resp)}).")
+        self._store_token_response(resp.json(), data["refresh_token"])
+        return self._load()["access_token"]
+
+    def _call(self, method: str, path: str, **kwargs):
+        headers = {"Authorization": f"Bearer {self._access_token()}"}
+        resp = self.http.request(method, API + path, headers=headers, timeout=15, **kwargs)
+        if resp.status_code == 401:
+            raise SpotifyAuthError("O Spotify recusou o acesso. Conecte de novo.")
+        return resp
+
+    # search & play
+    def search(self, query: str, kind: str = "track") -> Optional[SearchHit]:
+        kind = kind if kind in KINDS else "track"
+        resp = self._call("GET", "/search", params={"q": query, "type": kind, "limit": 1})
+        if resp.status_code != 200:
+            raise SpotifyError(f"A busca no Spotify falhou ({_reason(resp)}).")
+        items = (resp.json().get(f"{kind}s") or {}).get("items") or []
+        items = [i for i in items if isinstance(i, dict) and i.get("uri")]
+        if not items:
+            return None
+        item = items[0]
+        subtitle = ""
+        if kind in ("track", "album"):
+            subtitle = ", ".join(a.get("name", "") for a in item.get("artists") or [] if isinstance(a, dict))
+        elif kind == "playlist":
+            subtitle = (item.get("owner") or {}).get("display_name", "")
+        return SearchHit(kind, item["uri"], item.get("name", ""), subtitle)
+
+    def devices(self) -> List[dict]:
+        resp = self._call("GET", "/me/player/devices")
+        if resp.status_code != 200:
+            return []
+        return [d for d in resp.json().get("devices") or [] if isinstance(d, dict)]
+
+    def pick_device(self, devices: List[dict]) -> Optional[str]:
+        usable = [d for d in devices if d.get("id") and not d.get("is_restricted")]
+        for d in usable:
+            if d.get("is_active"):
+                return d["id"]
+        for d in usable:
+            if str(d.get("type", "")).lower() == "computer":
+                return d["id"]
+        return usable[0]["id"] if usable else None
+
+    def play(self, hit: SearchHit, device_id: Optional[str]) -> None:
+        body = {"uris": [hit.uri]} if hit.kind == "track" else {"context_uri": hit.uri}
+        params = {"device_id": device_id} if device_id else None
+        resp = self._call("PUT", "/me/player/play", params=params, json=body)
+        if resp.status_code in (200, 202, 204):
+            return
+        reason = _error_reason(resp)
+        if reason == "PREMIUM_REQUIRED":
+            raise SpotifyError("O Spotify só deixa dar play por programa em conta Premium.")
+        if resp.status_code == 404 or reason == "NO_ACTIVE_DEVICE":
+            raise SpotifyError("NO_DEVICE")
+        raise SpotifyError(f"O Spotify não deu play ({_reason(resp)}).")
+
+    def play_query(self, query: str, kind: str = "track",
+                   open_app: Optional[Callable[[], bool]] = None,
+                   sleep: Callable[[float], None] = time.sleep,
+                   wait_seconds: float = 12.0) -> SearchHit:
+        """Search and start playing; opens the Spotify app when no device is on."""
+        hit = self.search(query, kind)
+        if hit is None:
+            raise SpotifyError(f"Não achei '{query}' no Spotify.")
+        device = self.pick_device(self.devices())
+        if device is None and open_app is not None:
+            open_app()
+            waited = 0.0
+            while device is None and waited < wait_seconds:
+                sleep(1.5)
+                waited += 1.5
+                device = self.pick_device(self.devices())
+        if device is None:
+            raise SpotifyError("Abra o Spotify no PC (ou no celular) e peça de novo.")
+        try:
+            self.play(hit, device)
+        except SpotifyError as exc:
+            if str(exc) != "NO_DEVICE":
+                raise
+            raise SpotifyError("O Spotify não achou onde tocar. Abra o app e peça de novo.") from exc
+        debug_log(f"spotify playing {hit.kind}", "tools")
+        return hit
+
+
+def _error_code(resp) -> str:
+    try:
+        data = resp.json()
+    except Exception:
+        return ""
+    err = data.get("error") if isinstance(data, dict) else None
+    return err if isinstance(err, str) else ""
+
+
+def _error_reason(resp) -> str:
+    try:
+        data = resp.json()
+    except Exception:
+        return ""
+    err = data.get("error") if isinstance(data, dict) else None
+    return str(err.get("reason", "")) if isinstance(err, dict) else ""
+
+
+def _reason(resp) -> str:
+    try:
+        data = resp.json()
+    except Exception:
+        return f"erro {resp.status_code}"
+    err = data.get("error") if isinstance(data, dict) else None
+    if isinstance(err, dict):
+        message = err.get("message") or err.get("reason")
+    else:
+        message = data.get("error_description") or err
+    return f"erro {resp.status_code}: {message}" if message else f"erro {resp.status_code}"

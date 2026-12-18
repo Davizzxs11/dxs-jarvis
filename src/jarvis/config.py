@@ -310,6 +310,7 @@ class Settings:
     notch_accent_colour: str
     notch_hide_in_fullscreen: bool
     whatsapp_contacts: Dict[str, str]
+    spotify_client_id: str
 
 
 
@@ -728,6 +729,7 @@ def get_default_config() -> Dict[str, Any]:
         "notch_accent_colour": "#8b5cf6",  # DXS violet
         "notch_hide_in_fullscreen": True,  # Get out of the way in games/videos
         "whatsapp_contacts": [],  # ["mae -> 5511999999999"] for sendWhatsApp
+        "spotify_client_id": "",  # Spotify developer app Client ID (PKCE, Premium)
     }
 
 
@@ -1099,4 +1101,5 @@ def load_settings() -> Settings:
         notch_accent_colour=notch_accent_colour,
         notch_hide_in_fullscreen=bool(merged.get("notch_hide_in_fullscreen", True)),
         whatsapp_contacts=whatsapp_contacts,
+        spotify_client_id=str(merged.get("spotify_client_id", "") or "").strip(),
     )

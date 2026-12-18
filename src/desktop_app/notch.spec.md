@@ -31,8 +31,14 @@ already passed today mean tomorrow.
 
 ## PC tools (`jarvis/tools/builtin/pc_control.py`)
 
-- `mediaControl`: media keys (play/pause, next, previous, stop), Spotify
-  search through the `spotify:search:` URI, and the playing Spotify track read
+- `mediaControl`: `play` searches the Spotify Web API (limit 1) and starts the
+  track, or the album, artist or playlist as a context, on the active device,
+  else the computer; with no device it opens the Spotify app and waits up to
+  twelve seconds. Needs Premium and the user's own developer app (Client ID,
+  PKCE, redirect `http://127.0.0.1:8765/callback`, tokens in
+  `spotify_token.json`); an `invalid_grant` refresh discards the token and asks
+  to reconnect. Without a connection `play` opens a Spotify search. Media keys
+  cover play/pause, next, previous and stop; the playing Spotify track is read
   from its window title.
 - `setVolume`: master or per-program volume and mute through the Windows
   audio session API. A program must be producing sound to be found.

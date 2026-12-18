@@ -128,6 +128,9 @@ def _build_field_metadata() -> List[FieldMeta]:
       "Um por linha no formato 'nome -> número com DDI e DDD' "
       "(ex.: 'mãe -> 5511999999999')",
       "dxs", "list")
+    f("spotify_client_id", "Spotify Client ID",
+      "Client ID do seu app em developer.spotify.com (use o menu 'Conectar Spotify')",
+      "dxs", "str")
 
     # --- LLM & AI Models ---
     model_choices = [(mid, info["name"]) for mid, info in SUPPORTED_CHAT_MODELS.items()]

@@ -19,6 +19,7 @@ from ..base import Tool, ToolContext
 from ..types import ToolExecutionResult
 
 _MEDIA_ACTIONS = ("play_pause", "next", "previous", "stop", "search_spotify")
+_KINDS = ("track", "playlist", "album", "artist")
 
 
 def _fail(text: str) -> ToolExecutionResult:
@@ -33,9 +34,9 @@ class MediaControlTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Control music and video playing on this PC (Spotify, YouTube, any player): "
-            "play or pause, next track, previous track, stop, or open a Spotify search "
-            "for a song, artist or playlist. Also tells what is playing on Spotify. "
+            "Music on this PC. 'play' starts a specific song, artist, album or playlist on "
+            "Spotify (e.g. 'toca Matuê É Sal', 'play my workout playlist'). Also play/pause, "
+            "next, previous, stop for any player, and what is playing on Spotify. "
             "NOT for volume; that is setVolume."
         )
 
@@ -46,16 +47,21 @@ class MediaControlTool(Tool):
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": list(_MEDIA_ACTIONS) + ["now_playing"],
+                    "enum": ["play"] + list(_MEDIA_ACTIONS) + ["now_playing"],
                     "description": (
-                        "play_pause toggles playback, next/previous change track, "
-                        "search_spotify opens Spotify searching for 'query', "
+                        "play starts 'query' on Spotify; play_pause toggles playback; "
+                        "next/previous change track; search_spotify only opens a search; "
                         "now_playing reports the current Spotify track."
                     ),
                 },
                 "query": {
                     "type": "string",
-                    "description": "Song, artist or playlist, only for search_spotify.",
+                    "description": "What to play: song and artist, album, artist or playlist name.",
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": list(_KINDS),
+                    "description": "What query names. Default track.",
                 },
             },
             "required": ["action"],
@@ -70,6 +76,8 @@ class MediaControlTool(Tool):
             if track:
                 return ToolExecutionResult(success=True, reply_text=f"Now playing on Spotify: {track}")
             return ToolExecutionResult(success=True, reply_text="Nothing is playing on Spotify right now.")
+        if action == "play":
+            return self._play(args, context, backend)
         if action == "search_spotify":
             query = str(args.get("query") or "").strip()
             if not query:
@@ -89,6 +97,46 @@ class MediaControlTool(Tool):
             return _fail(str(exc))
         context.user_print(f"🎵 Mídia: {action}")
         return ToolExecutionResult(success=True, reply_text=f"Media key sent: {action}.")
+
+
+    def _play(self, args, context, backend) -> ToolExecutionResult:
+        from ...utils.spotify_api import (
+            SpotifyAuthError, SpotifyClient, SpotifyError, token_path,
+        )
+
+        query = str(args.get("query") or "").strip()
+        kind = str(args.get("kind") or "track").strip().lower()
+        if kind not in _KINDS:
+            kind = "track"
+        if not query:
+            try:
+                backend.media_key("play_pause")
+            except PcControlError as exc:
+                return _fail(str(exc))
+            return ToolExecutionResult(success=True, reply_text="Resumed playback.")
+        client = SpotifyClient(getattr(context.cfg, "spotify_client_id", "") or "",
+                               token_path(context.cfg))
+        if not client.is_connected():
+            backend.open_uri(f"spotify:search:{quote(query)}")
+            return ToolExecutionResult(
+                success=True,
+                reply_text=(
+                    f"Spotify is not connected, so only a search for '{query}' was opened. "
+                    "To play songs directly, the user connects Spotify from the Jarvis menu "
+                    "(right-click the top bar > Conectar Spotify)."
+                ),
+            )
+        try:
+            hit = client.play_query(query, kind, open_app=lambda: backend.open_uri("spotify:"))
+        except SpotifyAuthError as exc:
+            return _fail(f"{exc} Use the Jarvis menu: Conectar Spotify.")
+        except SpotifyError as exc:
+            return _fail(str(exc))
+        except Exception as exc:  # network
+            debug_log(f"spotify play failed: {type(exc).__name__}", "tools")
+            return _fail("Could not reach Spotify. Check the internet connection.")
+        context.user_print(f"🎵 Tocando: {hit.label}")
+        return ToolExecutionResult(success=True, reply_text=f"Now playing on Spotify: {hit.label} ({hit.kind}).")
 
 
 class VolumeTool(Tool):
