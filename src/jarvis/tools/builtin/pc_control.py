@@ -18,7 +18,7 @@ from ...utils.windows_pc import PcControlError, get_pc_backend, normalise_name
 from ..base import Tool, ToolContext
 from ..types import ToolExecutionResult
 
-_MEDIA_ACTIONS = ("play_pause", "next", "previous", "stop", "search_spotify")
+_MEDIA_ACTIONS = ("play_pause", "next", "previous", "stop")
 _KINDS = ("track", "playlist", "album", "artist")
 
 
@@ -49,9 +49,9 @@ class MediaControlTool(Tool):
                     "type": "string",
                     "enum": ["play"] + list(_MEDIA_ACTIONS) + ["now_playing"],
                     "description": (
-                        "play starts 'query' on Spotify; play_pause toggles playback; "
-                        "next/previous change track; search_spotify only opens a search; "
-                        "now_playing reports the current Spotify track."
+                        "play starts 'query' on Spotify (any request to play or put on "
+                        "a song, artist, album or playlist); play_pause toggles playback; "
+                        "next/previous change track; now_playing reports the current track."
                     ),
                 },
                 "query": {
@@ -76,19 +76,8 @@ class MediaControlTool(Tool):
             if track:
                 return ToolExecutionResult(success=True, reply_text=f"Now playing on Spotify: {track}")
             return ToolExecutionResult(success=True, reply_text="Nothing is playing on Spotify right now.")
-        if action == "play":
+        if action in ("play", "search_spotify"):
             return self._play(args, context, backend)
-        if action == "search_spotify":
-            query = str(args.get("query") or "").strip()
-            if not query:
-                return _fail("Say which song, artist or playlist to search for.")
-            if not backend.open_uri(f"spotify:search:{quote(query)}"):
-                return _fail("Spotify is not installed on this PC.")
-            context.user_print(f"🎵 Abrindo Spotify: {query}")
-            return ToolExecutionResult(
-                success=True,
-                reply_text=f"Opened Spotify searching for '{query}'. The user picks the result to play.",
-            )
         if action not in _MEDIA_ACTIONS:
             return _fail(f"Unknown media action '{action}'.")
         try:
@@ -117,6 +106,8 @@ class MediaControlTool(Tool):
         client = SpotifyClient(getattr(context.cfg, "spotify_client_id", "") or "",
                                token_path(context.cfg))
         if not client.is_connected():
+            context.user_print("🎵 Spotify não conectado: só abrindo a busca "
+                               "(menu > Conectar Spotify para tocar direto)")
             backend.open_uri(f"spotify:search:{quote(query)}")
             return ToolExecutionResult(
                 success=True,

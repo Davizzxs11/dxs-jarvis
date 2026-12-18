@@ -1,3 +1,3 @@
-1.1.0
-- "Toca tal musica" agora da play de verdade no Spotify (conta Premium). Conecte uma vez pelo menu: botao direito na barra > Conectar Spotify.
-- Funciona com musica, artista, album e playlist.
+1.1.1
+- Pedir pra tocar sempre tenta dar play no Spotify (antes as vezes so pesquisava).
+- Se o Spotify nao estiver conectado, o log avisa: menu > Conectar Spotify.

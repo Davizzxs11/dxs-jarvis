@@ -68,14 +68,21 @@ def test_media_actions_press_the_matching_media_key(pc, tmp_path):
     assert pc.keys == ["play_pause", "next", "previous"]
 
 
-def test_spotify_search_opens_spotify_with_the_query(pc, tmp_path):
+def test_old_search_action_also_tries_to_play(pc, tmp_path):
     from jarvis.tools.builtin.pc_control import MediaControlTool
 
-    result = MediaControlTool().run({"action": "search_spotify", "query": "Matuê 333"}, _ctx(tmp_path))
+    result = MediaControlTool().run({"action": "search_spotify", "query": "Matuê 333"},
+                                    _ctx(tmp_path, spotify_client_id=""))
 
-    assert result.success
-    assert pc.opened and pc.opened[0].startswith("spotify:search:")
-    assert "Matu" in pc.opened[0]
+    assert result.success and "Conectar Spotify" in result.reply_text
+    assert pc.opened[0].startswith("spotify:search:")
+
+
+def test_play_is_the_only_way_to_start_a_song(tmp_path):
+    from jarvis.tools.builtin.pc_control import MediaControlTool
+
+    actions = MediaControlTool().inputSchema["properties"]["action"]["enum"]
+    assert "play" in actions and "search_spotify" not in actions
 
 
 def test_now_playing_reports_the_spotify_track(tmp_path):
