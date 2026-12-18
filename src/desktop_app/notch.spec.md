@@ -45,7 +45,11 @@ already passed today mean tomorrow.
   else the computer; with no device it opens the Spotify app and waits up to
   twelve seconds. Needs Premium and the user's own developer app (Client ID,
   PKCE, redirect `http://127.0.0.1:8765/callback`, tokens in
-  `spotify_token.json`); an `invalid_grant` refresh discards the token and asks
+  `spotify_token.json`). `liked` plays the user's Liked Songs (first 50 saved
+  tracks), `my_playlist` matches only the user's own playlists (score 80+) and
+  `playlist` tries them before a public search; both need the library scopes,
+  and an older connection without them is asked to reconnect. An
+  `invalid_grant` refresh discards the token and asks
   to reconnect. Without a connection `play` opens a Spotify search. Media keys
   cover play/pause, next, previous and stop; the playing Spotify track is read
   from its window title.

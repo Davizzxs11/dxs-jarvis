@@ -29,10 +29,15 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
 REDIRECT_PORT = 8765
 REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/callback"
-SCOPES = "user-modify-playback-state user-read-playback-state user-read-currently-playing"
+SCOPES = ("user-modify-playback-state user-read-playback-state user-read-currently-playing "
+          "user-library-read playlist-read-private playlist-read-collaborative")
+# Without these the token cannot see the user's own library: reconnect needed.
+LIBRARY_SCOPES = ("user-library-read", "playlist-read-private")
 DASHBOARD_URL = "https://developer.spotify.com/dashboard"
 
 KINDS = ("track", "playlist", "album", "artist")
+LIKED_URI = "liked:"  # marker for the user's Liked Songs (played as a track list)
+_OWN_PLAYLIST_MIN_SCORE = 80
 
 
 class SpotifyError(RuntimeError):
@@ -123,12 +128,19 @@ class SpotifyClient:
     def is_connected(self) -> bool:
         return bool(self.client_id and self._load().get("refresh_token"))
 
-    def _store_token_response(self, payload: dict, previous_refresh: str = "") -> None:
+    def _store_token_response(self, payload: dict, previous_refresh: str = "",
+                              previous_scope: str = "") -> None:
         self._save({
             "access_token": payload["access_token"],
             "refresh_token": payload.get("refresh_token") or previous_refresh,
             "expires_at": self.clock() + float(payload.get("expires_in", 3600)) - 60,
+            "scope": payload.get("scope") or previous_scope,
         })
+
+    def has_library_access(self) -> bool:
+        """False for connections made before the library permissions existed."""
+        granted = set(str(self._load().get("scope", "")).split())
+        return all(scope in granted for scope in LIBRARY_SCOPES)
 
     def exchange_code(self, code: str, verifier: str) -> None:
         resp = self.http.post(TOKEN_URL, data={
@@ -140,7 +152,8 @@ class SpotifyClient:
         }, timeout=15)
         if resp.status_code != 200:
             raise SpotifyAuthError(f"O Spotify recusou a conexão ({_reason(resp)}).")
-        self._store_token_response(resp.json())
+        payload = resp.json()
+        self._store_token_response(payload, previous_scope=payload.get("scope") or SCOPES)
 
     def _access_token(self) -> str:
         if not self.client_id:
@@ -160,7 +173,7 @@ class SpotifyClient:
                 self.disconnect()
                 raise SpotifyAuthError("A conexão com o Spotify expirou. Conecte de novo.")
             raise SpotifyError(f"O Spotify não renovou o acesso ({_reason(resp)}).")
-        self._store_token_response(resp.json(), data["refresh_token"])
+        self._store_token_response(resp.json(), data["refresh_token"], data.get("scope", ""))
         return self._load()["access_token"]
 
     def _call(self, method: str, path: str, **kwargs):
@@ -185,6 +198,54 @@ class SpotifyClient:
         hits = [_hit(kind, i) for i in items if isinstance(i, dict) and i.get("uri")]
         return best_hit(query, hits)
 
+    # the user's own library
+    def _require_library(self) -> None:
+        if not self.has_library_access():
+            raise SpotifyAuthError(
+                "Preciso de permissão pra ver suas playlists e curtidas. Conecte o Spotify de novo."
+            )
+
+    def _library_get(self, path: str, params: dict):
+        self._require_library()
+        resp = self._call("GET", path, params=params)
+        if resp.status_code == 403:
+            raise SpotifyAuthError(
+                "Preciso de permissão pra ver suas playlists e curtidas. Conecte o Spotify de novo."
+            )
+        if resp.status_code != 200:
+            raise SpotifyError(f"O Spotify não mostrou sua biblioteca ({_reason(resp)}).")
+        return resp.json()
+
+    def liked_track_uris(self, limit: int = 50) -> List[str]:
+        data = self._library_get("/me/tracks", {"limit": min(50, limit)})
+        uris = []
+        for entry in data.get("items") or []:
+            track = entry.get("track") if isinstance(entry, dict) else None
+            if isinstance(track, dict) and track.get("uri"):
+                uris.append(track["uri"])
+        return uris
+
+    def my_playlists(self, max_items: int = 200) -> List[SearchHit]:
+        hits: List[SearchHit] = []
+        offset = 0
+        while offset < max_items:
+            data = self._library_get("/me/playlists", {"limit": 50, "offset": offset})
+            items = [i for i in data.get("items") or [] if isinstance(i, dict) and i.get("uri")]
+            hits.extend(_hit("playlist", i) for i in items)
+            if len(items) < 50 or not data.get("next"):
+                break
+            offset += 50
+        return hits
+
+    def find_my_playlist(self, query: str) -> Optional[SearchHit]:
+        """The user's own playlist that matches ``query``, if one is close enough."""
+        best, best_score = None, 0.0
+        for hit in self.my_playlists():
+            score = score_hit(query, SearchHit("playlist", hit.uri, hit.name))
+            if score > best_score:
+                best, best_score = hit, score
+        return best if best_score >= _OWN_PLAYLIST_MIN_SCORE else None
+
     def devices(self) -> List[dict]:
         resp = self._call("GET", "/me/player/devices")
         if resp.status_code != 200:
@@ -202,7 +263,15 @@ class SpotifyClient:
         return usable[0]["id"] if usable else None
 
     def play(self, hit: SearchHit, device_id: Optional[str]) -> None:
-        body = {"uris": [hit.uri]} if hit.kind == "track" else {"context_uri": hit.uri}
+        if hit.uri == LIKED_URI:
+            uris = self.liked_track_uris()
+            if not uris:
+                raise SpotifyError("Você ainda não tem músicas curtidas no Spotify.")
+            body = {"uris": uris}
+        elif hit.kind == "track":
+            body = {"uris": [hit.uri]}
+        else:
+            body = {"context_uri": hit.uri}
         params = {"device_id": device_id} if device_id else None
         resp = self._call("PUT", "/me/player/play", params=params, json=body)
         if resp.status_code in (200, 202, 204):
@@ -213,6 +282,26 @@ class SpotifyClient:
         if resp.status_code == 404 or reason == "NO_ACTIVE_DEVICE":
             raise SpotifyError("NO_DEVICE")
         raise SpotifyError(f"O Spotify não deu play ({_reason(resp)}).")
+
+    def resolve(self, query: str, kind: str) -> SearchHit:
+        if kind == "liked":
+            self._require_library()
+            return SearchHit("liked", LIKED_URI, "suas Músicas Curtidas", "")
+        if kind in ("my_playlist", "playlist"):
+            try:
+                own = self.find_my_playlist(query)
+            except SpotifyAuthError:
+                if kind == "my_playlist":
+                    raise
+                own = None
+            if own is not None:
+                return own
+            if kind == "my_playlist":
+                raise SpotifyError(f"Não achei uma playlist sua parecida com '{query}'.")
+        hit = self.search(query, "playlist" if kind == "my_playlist" else kind)
+        if hit is None:
+            raise SpotifyError(f"Não achei '{query}' no Spotify.")
+        return hit
 
     def _player_command(self, method: str, path: str) -> None:
         resp = self._call(method, path)
@@ -235,10 +324,12 @@ class SpotifyClient:
                    open_app: Optional[Callable[[], bool]] = None,
                    sleep: Callable[[float], None] = time.sleep,
                    wait_seconds: float = 12.0) -> SearchHit:
-        """Search and start playing; opens the Spotify app when no device is on."""
-        hit = self.search(query, kind)
-        if hit is None:
-            raise SpotifyError(f"Não achei '{query}' no Spotify.")
+        """Search and start playing; opens the Spotify app when no device is on.
+
+        ``liked`` plays the user's Liked Songs; ``my_playlist`` only looks in
+        the user's own playlists; ``playlist`` prefers them over public ones.
+        """
+        hit = self.resolve(query, kind)
         device = self.pick_device(self.devices())
         if device is None and open_app is not None:
             open_app()

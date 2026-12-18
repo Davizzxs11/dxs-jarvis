@@ -118,3 +118,18 @@ def test_engine_answers_music_commands_without_the_llm(monkeypatch):
 
     assert reply == "Pausado."
     assert memory.messages == [("user", "pausar musica"), ("assistant", "Pausado.")]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("toque minha playlist de musicas curtidas", ("play", "", "liked")),
+    ("toca minhas curtidas", ("play", "", "liked")),
+    ("coloca as músicas curtidas", ("play", "", "liked")),
+    ("toca minhas músicas curtidas no spotify", ("play", "", "liked")),
+    ("toca minha playlist de treino", ("play", "treino", "my_playlist")),
+    ("bota minha playlist Rolê", ("play", "Rolê", "my_playlist")),
+    ("toca a playlist de treino", ("play", "treino", "playlist")),
+])
+def test_parse_library_requests(text, expected):
+    from jarvis.reply.quick_commands import parse_command
+
+    assert parse_command(text) == expected

@@ -255,3 +255,83 @@ def test_real_requests_pick_the_requested_song(query, expected, results):
 
     hits = [SearchHit("track", uri, name, artists) for uri, name, artists in results]
     assert best_hit(query, hits).uri == expected
+
+
+def _connected_with_library(tmp_path, http):
+    from jarvis.utils.spotify_api import SCOPES, SpotifyClient
+
+    path = tmp_path / "spotify_token.json"
+    path.write_text(json.dumps({"access_token": "A", "refresh_token": "R",
+                                "expires_at": 5000, "scope": SCOPES}))
+    return SpotifyClient("client-id-1234567890abcdef", path, http=http, clock=lambda: 1000.0)
+
+
+MY_PLAYLISTS = {"items": [
+    {"uri": "spotify:playlist:mine1", "name": "Treino Pesado", "owner": {"display_name": "Davi"}},
+    {"uri": "spotify:playlist:mine2", "name": "Rolê", "owner": {"display_name": "Davi"}},
+], "next": None}
+
+
+def test_liked_songs_play_the_users_saved_tracks(tmp_path):
+    saved = {"items": [{"track": {"uri": "spotify:track:a"}}, {"track": {"uri": "spotify:track:b"}}]}
+    http = FakeHttp([
+        ("GET", "/me/player/devices", Resp(data=PC)),
+        ("GET", "/me/tracks", Resp(data=saved)),
+        ("PUT", "/me/player/play", Resp(204)),
+    ])
+    hit = _connected_with_library(tmp_path, http).play_query("", "liked")
+
+    assert http.calls[-1][2]["json"] == {"uris": ["spotify:track:a", "spotify:track:b"]}
+    assert "Curtidas" in hit.label
+    assert not any(c[1].endswith("/search") for c in http.calls)  # never a public search
+
+
+def test_my_playlist_comes_from_the_users_library(tmp_path):
+    http = FakeHttp([
+        ("GET", "/me/playlists", Resp(data=MY_PLAYLISTS)),
+        ("GET", "/me/player/devices", Resp(data=PC)),
+        ("PUT", "/me/player/play", Resp(204)),
+    ])
+    _connected_with_library(tmp_path, http).play_query("treino", "my_playlist")
+
+    assert http.calls[-1][2]["json"] == {"context_uri": "spotify:playlist:mine1"}
+
+
+def test_playlist_prefers_own_then_public(tmp_path):
+    public = {"playlists": {"items": [{"uri": "spotify:playlist:pub", "name": "Lo-fi Beats",
+                                       "owner": {"display_name": "Spotify"}}]}}
+    http = FakeHttp([
+        ("GET", "/me/playlists", Resp(data=MY_PLAYLISTS)),
+        ("GET", "/search", Resp(data=public)),
+        ("GET", "/me/player/devices", Resp(data=PC)),
+        ("PUT", "/me/player/play", Resp(204)),
+    ])
+    _connected_with_library(tmp_path, http).play_query("lofi beats", "playlist")
+
+    assert http.calls[-1][2]["json"] == {"context_uri": "spotify:playlist:pub"}
+
+
+def test_old_connection_is_asked_to_reconnect_for_the_library(tmp_path):
+    from jarvis.utils.spotify_api import SpotifyAuthError
+
+    http = FakeHttp([])
+    client = _connected(tmp_path, http)  # token saved without library scopes
+    with pytest.raises(SpotifyAuthError, match="Conecte o Spotify de novo"):
+        client.play_query("", "liked")
+    with pytest.raises(SpotifyAuthError):
+        client.play_query("treino", "my_playlist")
+
+
+def test_unknown_own_playlist_is_reported_not_replaced(tmp_path):
+    from jarvis.utils.spotify_api import SpotifyError
+
+    http = FakeHttp([("GET", "/me/playlists", Resp(data=MY_PLAYLISTS))])
+    with pytest.raises(SpotifyError, match="playlist sua"):
+        _connected_with_library(tmp_path, http).play_query("sertanejo raiz", "my_playlist")
+
+
+def test_auth_url_asks_for_library_permissions():
+    from jarvis.utils.spotify_api import build_auth_url
+
+    url = build_auth_url("cid", "v", "s")
+    assert "user-library-read" in url and "playlist-read-private" in url

@@ -159,8 +159,11 @@ class SpotifyConnectDialog(QDialog):
         buttons.addWidget(self.connect_btn)
         layout.addLayout(buttons)
 
-        if SpotifyClient(cfg.spotify_client_id, token_path(cfg)).is_connected():
+        existing = SpotifyClient(cfg.spotify_client_id, token_path(cfg))
+        if existing.is_connected() and existing.has_library_access():
             self._say("✅ O Spotify já está conectado. Conecte de novo só se parar de tocar.", ok=True)
+        elif existing.is_connected():
+            self._say("⚠️ Clique em Conectar de novo pra liberar suas playlists e músicas curtidas.")
 
     def _say(self, text: str, ok: bool = False) -> None:
         colour = COLORS["success_light"] if ok else COLORS["text_secondary"]

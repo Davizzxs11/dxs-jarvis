@@ -19,7 +19,7 @@ from ..base import Tool, ToolContext
 from ..types import ToolExecutionResult
 
 _MEDIA_ACTIONS = ("play_pause", "next", "previous", "stop")
-_KINDS = ("track", "playlist", "album", "artist")
+_KINDS = ("track", "playlist", "my_playlist", "liked", "album", "artist")
 
 
 def _fail(text: str) -> ToolExecutionResult:
@@ -61,7 +61,11 @@ class MediaControlTool(Tool):
                 "kind": {
                     "type": "string",
                     "enum": list(_KINDS),
-                    "description": "What query names. Default track.",
+                    "description": (
+                        "What query names. Default track. 'liked' = the user's Liked Songs "
+                        "(query may be empty); 'my_playlist' = one of the user's own playlists "
+                        "('minha playlist X'); 'playlist' prefers the user's own, then public."
+                    ),
                 },
             },
             "required": ["action"],
@@ -97,7 +101,7 @@ class MediaControlTool(Tool):
         kind = str(args.get("kind") or "track").strip().lower()
         if kind not in _KINDS:
             kind = "track"
-        if not query:
+        if not query and kind != "liked":
             try:
                 backend.media_key("play_pause")
             except PcControlError as exc:

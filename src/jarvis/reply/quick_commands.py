@@ -59,7 +59,13 @@ _PLAY = re.compile(
 )
 _GENERIC = {"musica", "uma musica", "alguma musica", "algo", "alguma coisa", "um som", "som",
             "a musica", "o som", "spotify", "o spotify"}
+_LIKED = re.compile(
+    r"^(?:as |a )?(?:minhas? )?(?:playlist (?:de |das |dos )?)?(?:minhas? )?"
+    r"(?:musicas? curtidas|curtidas|musicas? que (?:eu )?curti|favoritas|liked songs)"
+    r"(?: (?:do|no) spotify)?$"
+)
 _KIND_PREFIX = (
+    (re.compile(r"^(?:a |uma )?(?:minha|minhas|meu) playlists? (?:de |do |da |chamada )?"), "my_playlist"),
     (re.compile(r"^(?:a |uma )?playlist (?:de |do |da )?"), "playlist"),
     (re.compile(r"^(?:o |um )?(?:album|disco) (?:de |do |da )?"), "album"),
     (re.compile(r"^(?:o |a )?(?:artista|cantor|cantora|banda) "), "artist"),
@@ -88,6 +94,8 @@ def parse_command(text: str) -> Optional[tuple]:
     rest = re.sub(r"\s+(?:no|do|pelo) spotify$", "", m.group(1)).strip()
     if rest in _GENERIC:
         return ("resume", "", "")
+    if _LIKED.match(rest):
+        return ("play", "", "liked")
     kind = "track"
     for pattern, name in _KIND_PREFIX:
         if pattern.match(rest):
@@ -96,6 +104,8 @@ def parse_command(text: str) -> Optional[tuple]:
             break
     if not rest:
         return ("resume", "", "")
+    if kind == "my_playlist" and _LIKED.match(rest):
+        return ("play", "", "liked")
     return ("play", original_words(text, rest), kind)
 
 
@@ -169,6 +179,9 @@ def try_quick_command(text: str, cfg, *, backend=None,
             return media_key("play_pause", "Voltando a tocar.")
         # play
         if not connected:
+            if kind == "liked":
+                return ("Pra tocar suas curtidas, conecte o Spotify: "
+                        "botão direito na barra > Conectar Spotify.")
             backend.open_uri(f"spotify:search:{quote(query)}")
             return ("Abri a busca no Spotify. Pra eu tocar direto, conecte o Spotify: "
                     "botão direito na barra > Conectar Spotify.")
