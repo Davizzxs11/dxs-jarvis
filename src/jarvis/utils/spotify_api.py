@@ -172,21 +172,18 @@ class SpotifyClient:
 
     # search & play
     def search(self, query: str, kind: str = "track") -> Optional[SearchHit]:
+        """Best match for ``query`` among Spotify's top results.
+
+        Spotify's first result is often a remix, cover or another song by the
+        same artist, so the top ten are ranked against what the user said.
+        """
         kind = kind if kind in KINDS else "track"
-        resp = self._call("GET", "/search", params={"q": query, "type": kind, "limit": 1})
+        resp = self._call("GET", "/search", params={"q": query, "type": kind, "limit": 10})
         if resp.status_code != 200:
             raise SpotifyError(f"A busca no Spotify falhou ({_reason(resp)}).")
         items = (resp.json().get(f"{kind}s") or {}).get("items") or []
-        items = [i for i in items if isinstance(i, dict) and i.get("uri")]
-        if not items:
-            return None
-        item = items[0]
-        subtitle = ""
-        if kind in ("track", "album"):
-            subtitle = ", ".join(a.get("name", "") for a in item.get("artists") or [] if isinstance(a, dict))
-        elif kind == "playlist":
-            subtitle = (item.get("owner") or {}).get("display_name", "")
-        return SearchHit(kind, item["uri"], item.get("name", ""), subtitle)
+        hits = [_hit(kind, i) for i in items if isinstance(i, dict) and i.get("uri")]
+        return best_hit(query, hits)
 
     def devices(self) -> List[dict]:
         resp = self._call("GET", "/me/player/devices")
@@ -260,6 +257,59 @@ class SpotifyClient:
             raise SpotifyError("O Spotify não achou onde tocar. Abra o app e peça de novo.") from exc
         debug_log(f"spotify playing {hit.kind}", "tools")
         return hit
+
+
+def _hit(kind: str, item: dict) -> SearchHit:
+    subtitle = ""
+    if kind in ("track", "album"):
+        subtitle = ", ".join(a.get("name", "") for a in item.get("artists") or [] if isinstance(a, dict))
+    elif kind == "playlist":
+        subtitle = (item.get("owner") or {}).get("display_name", "")
+    return SearchHit(kind, item["uri"], item.get("name", ""), subtitle)
+
+
+_VERSION_WORDS = ("remix", "cover", "karaoke", "instrumental", "ao vivo", "live",
+                  "sped up", "slowed", "acustico", "acoustic", "versao", "version", "8d")
+
+
+def _plain(text: str) -> str:
+    import re
+    import unicodedata
+
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    text = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", text)).strip()
+
+
+def score_hit(query: str, hit: SearchHit) -> float:
+    """How well a result matches what the user asked for (0-100+)."""
+    from rapidfuzz import fuzz
+
+    q = _plain(query)
+    name, subtitle = _plain(hit.name), _plain(hit.subtitle)
+    both = f"{name} {subtitle}".strip()
+    score = max(fuzz.token_set_ratio(q, both), fuzz.token_set_ratio(q, name))
+    words = set(q.split())
+    if name and set(name.split()) <= words:
+        score += 15  # every word of the title was said
+    artists = [_plain(a) for a in (hit.subtitle or "").split(",") if a.strip()]
+    if any(set(artist.split()) <= words for artist in artists if artist):
+        score += 5   # an artist was named
+    asked = [word for word in _VERSION_WORDS if word in q]
+    if asked:
+        if any(word in name for word in asked):
+            score += 20  # the version the user asked for
+    elif any(word in name for word in _VERSION_WORDS):
+        score -= 25  # remixes and covers only when asked for
+    return score
+
+
+def best_hit(query: str, hits: List[SearchHit]) -> Optional[SearchHit]:
+    """Highest score wins; Spotify's own order breaks ties."""
+    if not hits:
+        return None
+    ranked = sorted(enumerate(hits), key=lambda pair: (-score_hit(query, pair[1]), pair[0]))
+    return ranked[0][1]
 
 
 def _error_code(resp) -> str:

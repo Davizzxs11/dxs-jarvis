@@ -66,7 +66,7 @@ def test_play_query_searches_and_plays_on_the_pc(tmp_path):
     method, url, kwargs = http.calls[-1]
     assert kwargs["json"] == {"uris": ["spotify:track:1"]}
     assert kwargs["params"] == {"device_id": "pc"}
-    assert http.calls[0][2]["params"]["limit"] == 1
+    assert http.calls[0][2]["params"]["limit"] == 10
 
 
 def test_playlists_play_as_a_context(tmp_path):
@@ -202,3 +202,56 @@ def test_connect_dialog_opens(qapp, tmp_path, monkeypatch):
     dialog._start()
     assert "Client ID" in dialog.status.text()
     dialog.reject()
+
+
+def _track(uri, name, *artists):
+    return {"uri": uri, "name": name, "artists": [{"name": a} for a in artists]}
+
+
+def test_search_picks_the_song_that_was_asked_for_not_the_first(tmp_path):
+    results = {"tracks": {"items": [
+        _track("spotify:track:remix", "Máquina do Tempo - Remix", "DJ Qualquer"),
+        _track("spotify:track:other", "É Sal", "Matuê"),
+        _track("spotify:track:right", "Máquina do Tempo", "Matuê"),
+    ]}}
+    http = FakeHttp([("GET", "/search", Resp(data=results))])
+
+    hit = _connected(tmp_path, http).search("matue maquina do tempo")
+
+    assert hit.uri == "spotify:track:right"
+    assert http.calls[0][2]["params"]["limit"] == 10
+
+
+def test_remix_wins_when_asked_for():
+    from jarvis.utils.spotify_api import SearchHit, best_hit
+
+    hits = [SearchHit("track", "a", "Máquina do Tempo", "Matuê"),
+            SearchHit("track", "b", "Máquina do Tempo - Remix", "Matuê")]
+    assert best_hit("maquina do tempo remix", hits).uri == "b"
+    assert best_hit("maquina do tempo", hits).uri == "a"
+
+
+def test_ties_keep_spotify_order():
+    from jarvis.utils.spotify_api import SearchHit, best_hit
+
+    hits = [SearchHit("track", "first", "Song", "A"), SearchHit("track", "second", "Song", "A")]
+    assert best_hit("song", hits).uri == "first"
+
+
+@pytest.mark.parametrize("query,expected,results", [
+    ("chase atlantic into it", "into-it", [
+        ("swim", "Swim", "Chase Atlantic"),
+        ("friends", "Friends", "Chase Atlantic"),
+        ("into-it", "Into It", "Chase Atlantic"),
+    ]),
+    ("favela vive 5", "fv5", [
+        ("sinistra", "Favela Sinistra", "Trilha Sonora do Gueto"),
+        ("fv4", "Favela Vive 4", "ADL, Choice"),
+        ("fv5", "Favela Vive 5", "ADL, Major RD, Leall"),
+    ]),
+])
+def test_real_requests_pick_the_requested_song(query, expected, results):
+    from jarvis.utils.spotify_api import SearchHit, best_hit
+
+    hits = [SearchHit("track", uri, name, artists) for uri, name, artists in results]
+    assert best_hit(query, hits).uri == expected

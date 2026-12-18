@@ -38,7 +38,9 @@ already passed today mean tomorrow.
 
 ## PC tools (`jarvis/tools/builtin/pc_control.py`)
 
-- `mediaControl`: `play` searches the Spotify Web API (limit 1) and starts the
+- `mediaControl`: `play` searches the Spotify Web API (top ten results, ranked
+  against the request: title and artist words, remixes and covers only when
+  asked for, Spotify order on ties) and starts the
   track, or the album, artist or playlist as a context, on the active device,
   else the computer; with no device it opens the Spotify app and waits up to
   twelve seconds. Needs Premium and the user's own developer app (Client ID,
@@ -62,7 +64,7 @@ backend that reports the action as unsupported.
 Before the LLM, the reply engine checks for short Brazilian Portuguese music
 commands ("pausa", "próxima", "música anterior", "continua", "toca X", "coloca
 a playlist X", "que música é essa"), with the wake word and politeness
-stripped. A match runs on the PC (Spotify Web API when connected, otherwise
+stripped; the song keeps the user's own spelling, accents included. A match runs on the PC (Spotify Web API when connected, otherwise
 media keys or a Spotify search), answers in Portuguese, is spoken and added
 to the dialogue memory, and spends no model quota. Anything else goes to the
 LLM unchanged.

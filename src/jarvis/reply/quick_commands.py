@@ -96,7 +96,31 @@ def parse_command(text: str) -> Optional[tuple]:
             break
     if not rest:
         return ("resume", "", "")
-    return ("play", rest, kind)
+    return ("play", original_words(text, rest), kind)
+
+
+def original_words(text: str, normalised_tail: str) -> str:
+    """The user's own spelling (accents kept) for the last words of ``text``.
+
+    ``normalised_tail`` is the accent-free query; the same number of words is
+    taken from the end of the original text, minus a trailing "no Spotify".
+    """
+    words = re.findall(r"[\w'&]+", text or "")
+    plain = [normalise(w) for w in words]
+    while plain:
+        last_two = " ".join(plain[-2:])
+        if len(plain) >= 2 and (re.fullmatch(_POLITE, last_two)
+                                or re.fullmatch(r"(?:no|do|pelo) spotify", last_two)):
+            words, plain = words[:-2], plain[:-2]
+        elif re.fullmatch(_POLITE, plain[-1]):
+            words, plain = words[:-1], plain[:-1]
+        else:
+            break
+    count = len(normalised_tail.split())
+    tail = words[-count:] if count else []
+    if [normalise(w) for w in tail] != normalised_tail.split():
+        return normalised_tail
+    return " ".join(tail)
 
 
 def try_quick_command(text: str, cfg, *, backend=None,
