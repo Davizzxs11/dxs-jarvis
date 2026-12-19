@@ -303,6 +303,15 @@ requests do not supply this event.
 - **Output**: `ServerCapabilities{reachable, chat, tools, embeddings, models}`. Consumed only by the wizard to render an honest capability summary and offer the Ollama-embeddings fallback. Never persisted.
 - **Limits**: `timeout_sec` default 8s per sub-request. Issues up to two `/chat/completions` calls (plain + tool), one `/embeddings`, one `/models`. Fail-soft: every error collapses to a `False` flag; a `ConnectionError` short-circuits to `reachable=False`.
 
+## 15b. Panel AI test (DXS panel, on demand)
+
+- **File**: [src/desktop_app/dxs_panel.py](src/desktop_app/dxs_panel.py) — `BrainPage._test()`.
+- **Trigger**: only when the user types a message in **Cérebro → Testar sua IA** and presses Enter or **Enviar**. Not part of the reply pipeline.
+- **Model / gating**: the chat model chosen in the page's model list (the configured `llm_chat_model` by default). Shown only for the OpenAI-compatible provider. Off the UI thread.
+- **Inputs**: a one-line system message asking for a short Brazilian Portuguese answer, plus the typed text. No memory, dialogue or tool data.
+- **Output**: the reply text and the round-trip time, shown under the field. Never persisted and never added to the conversation.
+- **Limits**: one `/chat/completions` call, `max_tokens` 300, 30s timeout. Errors show the exception type.
+
 ---
 
 ## Frequency / Size Summary

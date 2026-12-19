@@ -21,7 +21,7 @@ from .builtin.time_tool import TimeTool
 from .builtin.stop import StopTool
 from .builtin.tool_search import ToolSearchTool
 from .builtin.pc_control import (
-    CloseWindowTool, MediaControlTool, OpenWebTool, ReminderTool, VolumeTool, WhatsAppTool,
+    CloseWindowTool, MediaControlTool, OpenWebTool, ReminderTool, TaskListTool, VolumeTool, WhatsAppTool,
 )
 from .types import ToolExecutionResult
 from ..config import Settings
@@ -51,6 +51,7 @@ BUILTIN_TOOLS = {
     "setVolume": VolumeTool(),
     "sendWhatsApp": WhatsAppTool(),
     "reminder": ReminderTool(),
+    "taskList": TaskListTool(),
 }
 
 # Global MCP tools cache

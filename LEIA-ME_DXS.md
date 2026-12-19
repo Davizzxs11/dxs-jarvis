@@ -36,13 +36,27 @@ Com conta **Premium**, o Jarvis dá play direto. Conecte uma vez: botão direito
 - Ela muda sozinha: cresce quando o Jarvis ouve ou fala, gira a borda quando ele pensa, mostra a capa da música com o brilho na cor do álbum, e o sininho balança nos lembretes.
 - Some quando um jogo ou vídeo está em tela cheia. Botão direito abre o menu.
 
+## Painel DXS
+
+**Clique na ilha** para abrir o painel (clique de novo, aperte Esc ou clique fora para fechar; o 📌 deixa ele fixo). No menu da esquerda:
+
+- **Início**: saudação, caixa para escrever ou falar, últimas mensagens, música tocando e resumo de lembretes, tarefas e PC.
+- **Conversa**: o chat completo, junto com o que você falou por voz.
+- **Memória**: o mapa do que o Jarvis lembra de você. Clique num ponto para ver os detalhes.
+- **Tarefas** e **Lembretes**: crie, marque e apague. Pela voz também: "Jarvis, adiciona a tarefa…", "me lembra de… em 20 minutos".
+- **Música**: player grande, volume do Spotify e pedidos.
+- **Copiados**: tudo que você copiou com Ctrl+C; clique para copiar de novo. Fica só no seu PC e dá para desligar no botão "Guardar".
+- **Meu PC**: processador, memória, placa de vídeo e disco ao vivo, os programas mais pesados e limpeza rápida.
+- **Cérebro**: qual IA está em uso, a chave, os modelos e um teste direto.
+- **Configurações**: seu nome, a cor do Jarvis e outros ajustes.
+
 ## Atualizações
 
 Ao abrir, o DXS Jarvis confere se tem versão nova e pergunta antes de atualizar. Também dá para procurar na hora: botão direito na barra → **🔄 Procurar atualização**. A atualização mantém sua chave, seus lembretes e a instalação.
 
 ## Ajustes
 
-Clique com o botão direito no ícone do Jarvis perto do relógio do Windows e abra **Settings**:
+Clique com o botão direito no ícone do Jarvis perto do relógio do Windows e abra **⚙️ Configurações** (ou a tela Configurações do painel):
 
 - **⚡ DXS**: cor da barra, esconder em tela cheia e os **contatos do WhatsApp** (um por linha: `mãe -> 5511999999999`, com 55 e DDD).
 - **🔌 LLM Provider**: troca o modelo da Groq ou a chave.

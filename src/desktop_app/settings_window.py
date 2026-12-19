@@ -131,6 +131,13 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("spotify_client_id", "Spotify Client ID",
       "Client ID do seu app em developer.spotify.com (use o menu 'Conectar Spotify')",
       "dxs", "str")
+    f("dxs_user_name", "Seu nome",
+      "Nome usado na saudação do painel DXS (vazio: o usuário do Windows)",
+      "dxs", "str")
+    f("dxs_clipboard_history", "Guardar o que eu copio",
+      "Mantém neste PC uma lista do texto copiado (Ctrl+C), na tela Copiados do painel. "
+      "Cópias marcadas por gerenciadores de senha são ignoradas",
+      "dxs", "bool")
 
     # --- LLM & AI Models ---
     model_choices = [(mid, info["name"]) for mid, info in SUPPORTED_CHAT_MODELS.items()]

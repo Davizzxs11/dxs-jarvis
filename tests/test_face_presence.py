@@ -207,9 +207,9 @@ def test_face_menu_exposes_every_tray_action_and_uses_its_callbacks(face, face_t
 
 def test_open_face_menu_tracks_live_listening_state(face, face_tray, qapp):
     menu = open_face_menu(face, qapp)
-    face_tray.voice_pause_action.setText('▶️ Resume Voice Listening')
+    face_tray.voice_pause_action.setText('▶️ Voltar a escutar')
     face_tray.voice_pause_action.setEnabled(True)
-    assert any(action.text() == '▶️ Resume Voice Listening' and action.isEnabled()
+    assert any(action.text() == '▶️ Voltar a escutar' and action.isEnabled()
                for action in menu.actions())
     menu.close()
 

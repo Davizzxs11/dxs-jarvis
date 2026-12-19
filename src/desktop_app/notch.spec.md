@@ -47,6 +47,52 @@ accepts `#rrggbb` and falls back to the DXS violet. With
 `notch_hide_in_fullscreen` it hides while the foreground window covers the
 whole monitor, except during a reminder or a live activity.
 
+## DXS panel (`dxs_panel.py`, `dxs_ui.py`)
+
+Clicking the island header (or a live reply, which opens **Conversa**)
+toggles a frameless panel just below the island. While it is open the island
+stays collapsed. It closes with Esc, the close button, a second island click
+or a click outside, unless pinned. It slides down and fades in; pages slide
+in and their cards appear one after another.
+
+A navigation rail (animated selection pill, hover ghost, badges for pending
+tasks and reminders, live Jarvis status) switches between:
+
+- **Início**: time-of-day greeting with the configured `dxs_user_name`
+  (Windows user when empty), clock, date and weather, a composer (text and
+  microphone), the last messages, the current song with controls and Spotify
+  volume, and cards for reminders, tasks and CPU/RAM.
+- **Conversa**: the panel conversation as bubbles, suggestions while empty.
+  Panel messages go through the shared chat (`ChatWindow._send_text`), so
+  they are the same conversation as voice and the chat window. Voice and
+  island exchanges are added too. The last 80 messages are kept in
+  `conversa_painel.json`.
+- **Memória**: the graph memory as an animated radial map (read-only
+  database access), with search and node details.
+- **Tarefas**: a to-do list in `tarefas.json`, shared with the `taskList`
+  tool.
+- **Lembretes**: the same `reminders.json` as the `reminder` tool. The form
+  understands "10 min", "em 2 horas", "15:30", "9h" (a clock time) and
+  "amanhã às 8h".
+- **Música**: big player, Spotify volume (per-app, `windows_pc`), requests
+  and shortcuts sent as chat messages so the quick commands handle them.
+- **Copiados**: local history of copied text (`copiados.json`, 60 entries
+  plus pinned ones), recorded by the desktop app while
+  `dxs_clipboard_history` is on. Copies that carry a password-manager
+  "do not record" clipboard format are skipped. Click copies again.
+- **Meu PC**: CPU, RAM, NVIDIA GPU (`nvidia-smi`) and disk gauges, heaviest
+  processes, temp cleanup (files older than a day) and emptying the recycle
+  bin, both behind a confirmation.
+- **Cérebro**: the active provider, key check, chat and fast model choice
+  (saved to config, then Jarvis restarts) and a direct AI test.
+- **Configurações**: name, accent colour (applied live to the panel and the
+  island), fullscreen hiding, clipboard history, Spotify, key, updates, data
+  folder and restart.
+
+The panel never talks to the daemon, Spotify or Windows itself: the tray app
+passes `PanelHooks`. The tray menu uses the same look (`style_menu`,
+`MenuHeader`): main actions first, the rest under **🧰 Ferramentas**.
+
 ## Reminders
 
 `reminder` writes to `reminders.json` next to the database (file lock,
@@ -57,6 +103,8 @@ expands the notch for twelve seconds or until clicked. Clock times that
 already passed today mean tomorrow.
 
 ## PC tools (`jarvis/tools/builtin/pc_control.py`)
+
+`taskList` adds, lists, completes and removes tasks in `tarefas.json`.
 
 - `mediaControl`: `play` searches the Spotify Web API (top ten results, ranked
   against the request: title and artist words, remixes and covers only when

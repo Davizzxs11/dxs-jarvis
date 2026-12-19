@@ -381,6 +381,9 @@ class NotchWindow(QWidget):
         # Composer: type to Jarvis right in the island
         self.submit_fn: Optional[Callable[[str], None]] = None
         self.listen_fn: Optional[Callable[[], None]] = None
+        # Clicking the island opens the DXS panel (page key or None)
+        self.open_panel_fn: Optional[Callable[[Optional[str]], None]] = None
+        self._panel_open = False
         self.input = QLineEdit(self)
         self.input.setPlaceholderText("Pergunte ao Jarvis…")
         self.input.setFrame(False)
@@ -602,6 +605,8 @@ class NotchWindow(QWidget):
     def _mode(self) -> str:
         if self._alert_active():
             return "alert"
+        if self._panel_open:
+            return "collapsed"  # the DXS panel is open right below
         if (self._hovered and not self._hover_blocked) or self._composing():
             return "panel"
         if self._reply_active():
@@ -693,6 +698,18 @@ class NotchWindow(QWidget):
                 return
         if self._alert_active():
             self._alert_until = 0.0
+            event.accept()
+            return
+        if self.open_panel_fn is not None and (self._panel_open or self._reply_active()
+                                               or pos.y() <= COLLAPSED_H + 4):
+            page = "chat" if self._reply_active() and not self._panel_open else None
+            if self._reply is not None:
+                self._reply["until"] = 0.0
+            self._pending = None
+            self.close_composer()
+            self.open_panel_fn(page)
+            event.accept()
+            return
         if self._reply is not None and self._reply_active():
             self._reply["until"] = 0.0
         self._hover_blocked = False
@@ -700,15 +717,49 @@ class NotchWindow(QWidget):
         event.accept()
 
     def contextMenuEvent(self, event) -> None:
+        from PyQt6.QtWidgets import QWidgetAction
+        from desktop_app.dxs_ui import style_menu
+
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         apply_theme(menu)
-        menu.addAction("Esconder a barra", self.hide)
+        style_menu(menu, self.accent.name())
+        if self.open_panel_fn is not None:
+            menu.addAction("✨ Abrir painel DXS", lambda: self.open_panel_fn(None))
+        menu.addAction("🙈 Esconder a ilha", self.hide)
         if self._tray_menu is not None:
             menu.addSeparator()
-            menu.addActions(self._tray_menu.actions())
+            menu.addActions([a for a in self._tray_menu.actions()
+                             if not isinstance(a, QWidgetAction) and a.text() not in ("✨ Abrir painel DXS",)])
         menu.popup(event.globalPos())
         event.accept()
+
+    # ── DXS panel ────────────────────────────────────────────────────
+    def set_panel_open(self, is_open: bool) -> None:
+        """While the panel is open the island stays compact above it."""
+        self._panel_open = bool(is_open)
+        if is_open:
+            self._hovered = False
+            self.close_composer()
+
+    def music_snapshot(self):
+        """(MusicInfo or None, cover QPixmap or None, cover colour), paused songs included."""
+        info = self._api_music if self._api_music is not None else self._music_info()
+        art = self._art if self._api_music is not None and info is not None else None
+        return info, art, QColor(self._art_colour)
+
+    def weather_snapshot(self) -> Optional[dict]:
+        return dict(self._weather) if self._weather else None
+
+    def press_media(self, action: str) -> None:
+        self._press_media(action)
+
+    def set_accent(self, accent: str) -> None:
+        if QColor(accent).isValid():
+            self.accent = QColor(accent)
+            if self._art is None:
+                self._art_colour = QColor(self.accent)
+            self.update()
 
     def _press_media(self, action: str) -> None:
         from jarvis.utils.windows_pc import PcControlError, get_pc_backend

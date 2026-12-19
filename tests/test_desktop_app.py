@@ -1624,7 +1624,7 @@ class TestTrayMenuLayout:
         tray.create_menu()
         try:
             assert not tray.dictation_history_window.isVisible()
-            action = next(action for action in tray.menu.actions() if "Dictation History" in action.text())
+            action = next(action for action in tray.tools_menu.actions() if "Histórico de ditado" in action.text())
             action.trigger()
             qapp.processEvents()
             assert tray.dictation_history_window.isVisible()
@@ -1642,13 +1642,13 @@ class TestTrayMenuLayout:
         actions = list(menu.actions())
 
         toggle_idx = next(
-            i for i, a in enumerate(actions) if a.text() == "▶️ Turn On"
+            i for i, a in enumerate(actions) if a.text() == "▶️ Ligar o Jarvis"
         )
         status_idx = next(
-            i for i, a in enumerate(actions) if "Status:" in a.text()
+            i for i, a in enumerate(actions) if a.text() == "⚪ Desligado"
         )
 
-        voice_idx = next(i for i, a in enumerate(actions) if "Voice Listening" in a.text())
+        voice_idx = next(i for i, a in enumerate(actions) if "escuta" in a.text())
         assert toggle_idx < voice_idx < status_idx
         between = actions[toggle_idx + 1 : status_idx]
         assert not any(a.isSeparator() for a in between), (
@@ -1742,10 +1742,10 @@ class TestListeningWindowVisibility:
         from PyQt6.QtGui import QAction
 
         tray = self._tray_for_start(monkeypatch)
-        tray.toggle_action = QAction("▶️ Turn On")
+        tray.toggle_action = QAction("▶️ Ligar o Jarvis")
         tray.start_daemon()
         assert tray.is_listening is True
-        assert tray.toggle_action.text() == "⏻ Turn Off"
+        assert tray.toggle_action.text() == "⏻ Desligar o Jarvis"
 
     def test_start_daemon_does_not_show_log_viewer(self, qapp, monkeypatch):
         tray = self._tray_for_start(monkeypatch)
@@ -1834,10 +1834,10 @@ class TestListeningWindowVisibility:
 
         setup = self._tray_for_stop_bundled if bundled else self._tray_for_stop_subprocess
         tray, _ = setup(monkeypatch)
-        tray.toggle_action = QAction("⏻ Turn Off")
+        tray.toggle_action = QAction("⏻ Desligar o Jarvis")
         tray.stop_daemon(show_diary_dialog=False)
         assert tray.is_listening is False
-        assert tray.toggle_action.text() == "▶️ Turn On"
+        assert tray.toggle_action.text() == "▶️ Ligar o Jarvis"
 
     def _patch_face_state(self, monkeypatch):
         """Monkeypatch get_jarvis_state with a mock state manager.
@@ -1889,7 +1889,7 @@ class TestListeningWindowVisibility:
         tray.face_window = MagicMock()
         tray.log_signals = MagicMock()
         tray.tray_icon = MagicMock()
-        tray.toggle_action = QAction("⏻ Turn Off")
+        tray.toggle_action = QAction("⏻ Desligar o Jarvis")
         tray.status_action = MagicMock()
         tray.update_icon = MagicMock()
         tray._set_chat_daemon_status = MagicMock()
@@ -1900,7 +1900,7 @@ class TestListeningWindowVisibility:
         fake_state, JarvisState = self._patch_face_state(monkeypatch)
         tray.check_daemon_status()
         assert tray.is_listening is False
-        assert tray.toggle_action.text() == "▶️ Turn On"
+        assert tray.toggle_action.text() == "▶️ Ligar o Jarvis"
         fake_state.set_state.assert_called_once_with(JarvisState.ASLEEP)
 
     def test_stop_daemon_subprocess_does_not_hide_windows(self, qapp, monkeypatch):

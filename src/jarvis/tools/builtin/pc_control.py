@@ -423,3 +423,58 @@ def _number(value: Any) -> Optional[float]:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+class TaskListTool(Tool):
+    @property
+    def name(self) -> str:
+        return "taskList"
+
+    @property
+    def description(self) -> str:
+        return (
+            "The user's to-do list on this PC (shown in the DXS panel). Add a task, list "
+            "the pending ones, mark one as done or remove one."
+        )
+
+    @property
+    def inputSchema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["add", "list", "done", "remove"]},
+                "text": {"type": "string", "description": "The task (add) or which one (done/remove)."},
+            },
+            "required": ["action"],
+        }
+
+    def run(self, args: Optional[Dict[str, Any]], context: ToolContext) -> ToolExecutionResult:
+        from ...utils.dxs_stores import TaskStore, tasks_path
+
+        args = args or {}
+        action = str(args.get("action") or "list").strip()
+        text = str(args.get("text") or "").strip()
+        store = TaskStore(tasks_path(context.cfg))
+        if action == "list":
+            pending = store.pending()
+            if not pending:
+                return ToolExecutionResult(success=True, reply_text="No pending tasks.")
+            return ToolExecutionResult(success=True, reply_text="Pending tasks:\n" + "\n".join(
+                f"- {t.text}" for t in pending))
+        if action == "add":
+            task = store.add(text)
+            if task is None:
+                return _fail("Say what the task is.")
+            context.user_print(f"✅ Tarefa adicionada: {task.text}")
+            return ToolExecutionResult(success=True, reply_text=f"Task added: {task.text}")
+        if action in ("done", "remove"):
+            matches = [t for t in store.find(text) if action == "remove" or not t.done]
+            if not matches:
+                return _fail("No task matches that.")
+            task = matches[0]
+            if action == "done":
+                store.set_done(task.id, True)
+                return ToolExecutionResult(success=True, reply_text=f"Marked as done: {task.text}")
+            store.remove(task.id)
+            return ToolExecutionResult(success=True, reply_text=f"Removed: {task.text}")
+        return _fail(f"Unknown task action '{action}'.")

@@ -41,7 +41,7 @@ from typing import Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from desktop_app.cuda_recovery import CudaRecoveryAction
-from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QMainWindow, QTextEdit, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QDialog, QPushButton, QProgressBar, QScrollArea, QFrame
+from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QWidgetAction, QMainWindow, QTextEdit, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QDialog, QPushButton, QProgressBar, QScrollArea, QFrame
 from PyQt6.QtGui import QIcon, QAction, QFont, QTextCursor, QTextCharFormat, QColor
 from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QObject, QThread, QUrl
 from desktop_app.qt_worker import KeepAliveWorker
@@ -1944,30 +1944,20 @@ class JarvisSystemTray:
         _stop_owned_ollama_runtime(self._ollama_runtime_ownership)
 
     def create_menu(self) -> None:
-        """Create the system tray context menu."""
+        """Create the system tray context menu (DXS look, in Portuguese)."""
+        from desktop_app.dxs_ui import MenuHeader, style_menu
+
         self.menu = QMenu()
 
-        # View logs action
-        self.logs_action = QAction("📝 View Logs")
-        self.logs_action.triggered.connect(self.show_log_viewer)
-        self.menu.addAction(self.logs_action)
+        self.menu_header = MenuHeader(self.menu)
+        header_action = QWidgetAction(self.menu)
+        header_action.setDefaultWidget(self.menu_header)
+        header_action.setEnabled(False)
+        self.menu.addAction(header_action)
 
-        # Task centre action
-        self.task_centre = None
-        self.tasks_action = QAction("🧭 Task Centre")
-        self.tasks_action.triggered.connect(self.show_task_centre)
-        self.menu.addAction(self.tasks_action)
-        self._refresh_task_interface()
-
-        # Memory viewer action
-        self.memory_action = QAction("🧠 Memory Viewer")
-        self.memory_action.triggered.connect(self.show_memory_viewer)
-        self.menu.addAction(self.memory_action)
-
-        # Dictation history action
-        self.dictation_history_action = QAction("🎙️ Dictation History")
-        self.dictation_history_action.triggered.connect(self.show_dictation_history)
-        self.menu.addAction(self.dictation_history_action)
+        self.panel_action = QAction("✨ Abrir painel DXS")
+        self.panel_action.triggered.connect(lambda: self.open_dxs_panel())
+        self.menu.addAction(self.panel_action)
 
         # Chat window action
         self.chat_action = QAction("💬 Chat")
@@ -1975,7 +1965,7 @@ class JarvisSystemTray:
         self.menu.addAction(self.chat_action)
 
         # DXS notch action
-        self.notch_action = QAction("⚡ Mostrar barra DXS")
+        self.notch_action = QAction("⚡ Mostrar a ilha")
         self.notch_action.triggered.connect(self.show_notch)
         self.menu.addAction(self.notch_action)
 
@@ -1983,51 +1973,77 @@ class JarvisSystemTray:
         self.spotify_action.triggered.connect(self.show_spotify_connect)
         self.menu.addAction(self.spotify_action)
 
-        # Face window action
-        self.face_action = QAction("👤 Show Face")
-        self.face_action.triggered.connect(self.show_face_window)
-        self.menu.addAction(self.face_action)
-
-        # Setup wizard action
-        self.setup_wizard_action = QAction("🔧 Setup Wizard")
-        self.setup_wizard_action.triggered.connect(self.show_setup_wizard)
-        self.menu.addAction(self.setup_wizard_action)
-
         # Settings action
-        self.settings_action = QAction("⚙️ Settings")
+        self.settings_action = QAction("⚙️ Configurações")
         self.settings_action.triggered.connect(self.show_settings)
         self.menu.addAction(self.settings_action)
-
-        # Runtime diagnostics action
-        self.runtime_status_action = QAction("🩺 Runtime Status")
-        self.runtime_status_action.triggered.connect(self.show_runtime_status)
-        self.menu.addAction(self.runtime_status_action)
 
         # Check for updates action
         self.check_updates_action = QAction("🔄 Procurar atualização")
         self.check_updates_action.triggered.connect(lambda: self.check_dxs_update(interactive=True))
         self.menu.addAction(self.check_updates_action)
 
+        # Everything else lives in the tools submenu
+        self.tools_menu = QMenu("🧰 Ferramentas", self.menu)
+        self.menu.addMenu(self.tools_menu)
+
+        # View logs action
+        self.logs_action = QAction("📝 Ver registros")
+        self.logs_action.triggered.connect(self.show_log_viewer)
+        self.tools_menu.addAction(self.logs_action)
+
+        # Task centre action
+        self.task_centre = None
+        self.tasks_action = QAction("🧭 Central de tarefas")
+        self.tasks_action.triggered.connect(self.show_task_centre)
+        self.tools_menu.addAction(self.tasks_action)
+        self._refresh_task_interface()
+
+        # Memory viewer action
+        self.memory_action = QAction("🧠 Explorador de memória")
+        self.memory_action.triggered.connect(self.show_memory_viewer)
+        self.tools_menu.addAction(self.memory_action)
+
+        # Dictation history action
+        self.dictation_history_action = QAction("🎙️ Histórico de ditado")
+        self.dictation_history_action.triggered.connect(self.show_dictation_history)
+        self.tools_menu.addAction(self.dictation_history_action)
+
+        # Face window action
+        self.face_action = QAction("👤 Mostrar rosto")
+        self.face_action.triggered.connect(self.show_face_window)
+        self.tools_menu.addAction(self.face_action)
+
+        # Setup wizard action
+        self.setup_wizard_action = QAction("🔧 Assistente de configuração")
+        self.setup_wizard_action.triggered.connect(self.show_setup_wizard)
+        self.tools_menu.addAction(self.setup_wizard_action)
+
+        # Runtime diagnostics action
+        self.runtime_status_action = QAction("🩺 Diagnóstico")
+        self.runtime_status_action.triggered.connect(self.show_runtime_status)
+        self.tools_menu.addAction(self.runtime_status_action)
+
         # Reinstall GPU libraries (Windows + NVIDIA only). Only added when
         # the bundled install script is present and an NVIDIA driver was
         # detected; otherwise the action would be a dead button.
         self._maybe_add_cuda_recovery_action()
 
-        self.menu.addSeparator()
+        self.tools_menu.addSeparator()
 
         # Open directories actions
-        self.open_config_action = QAction("📁 Open Config Directory")
+        self.open_config_action = QAction("📁 Pasta de configuração")
         self.open_config_action.triggered.connect(self.open_config_directory)
-        self.menu.addAction(self.open_config_action)
+        self.tools_menu.addAction(self.open_config_action)
 
-        self.open_data_action = QAction("💾 Open Data Directory")
+        self.open_data_action = QAction("💾 Pasta de dados")
         self.open_data_action.triggered.connect(self.open_data_directory)
-        self.menu.addAction(self.open_data_action)
+        self.tools_menu.addAction(self.open_data_action)
 
         self.menu.addSeparator()
 
         # Assistant power action
-        self.toggle_action = QAction("▶️ Turn On")
+        self.toggle_action = QAction("▶️ Ligar o Jarvis")
         self.toggle_action.triggered.connect(self.toggle_listening)
         self.menu.addAction(self.toggle_action)
 
@@ -2035,19 +2051,28 @@ class JarvisSystemTray:
         self.menu.addAction(self.voice_pause_action)
 
         # Status action (non-clickable)
-        self.status_action = QAction("⚪ Status: Stopped")
+        self.status_action = QAction("⚪ Desligado")
         self.status_action.setEnabled(False)
         self.menu.addAction(self.status_action)
 
         self.menu.addSeparator()
 
         # Quit action
-        self.quit_action = QAction("🚪 Quit")
+        self.quit_action = QAction("🚪 Sair")
         self.quit_action.triggered.connect(self.quit_app)
         self.menu.addAction(self.quit_action)
 
+        self.menu.aboutToShow.connect(self._refresh_menu_header)
         apply_theme(self.menu)
+        style_menu(self.menu)
+        style_menu(self.tools_menu)
         self.tray_icon.setContextMenu(self.menu)
+
+    def _refresh_menu_header(self) -> None:
+        header = getattr(self, "menu_header", None)
+        if header is not None:
+            text, colour = self._panel_state()
+            header.set_status(text, colour)
 
     def _maybe_add_cuda_recovery_action(self) -> None:
         """Add the GPU-libraries reinstall action to the tray menu, when applicable."""
@@ -2072,7 +2097,7 @@ class JarvisSystemTray:
         self.cuda_recovery_action.triggered.connect(
             lambda: self._run_cuda_recovery(action_spec)
         )
-        self.menu.addAction(self.cuda_recovery_action)
+        self.tools_menu.addAction(self.cuda_recovery_action)
 
     def _run_cuda_recovery(self, action_spec: "CudaRecoveryAction") -> None:
         """Confirm with the user, then launch the recovery script with UAC."""
@@ -2362,6 +2387,7 @@ class JarvisSystemTray:
         try:
             from jarvis.config import load_settings
             cfg = load_settings()
+            self._start_clipboard_history(cfg.dxs_clipboard_history)
             if cfg.notch_enabled:
                 self.notch_window = NotchWindow(
                     accent=cfg.notch_accent_colour,
@@ -2378,7 +2404,9 @@ class JarvisSystemTray:
         """Typing and the microphone in the island go through the shared chat."""
         notch.submit_fn = self._island_submit
         notch.listen_fn = self._island_listen
+        notch.open_panel_fn = self.open_dxs_panel
         self._island_query: Optional[str] = None
+        self._panel_query: Optional[str] = None
         self._start_island_hotkey()
 
     def _ensure_chat_window(self):
@@ -2409,7 +2437,16 @@ class JarvisSystemTray:
 
     def _on_chat_reply_for_island(self, reply) -> None:
         notch = getattr(self, "notch_window", None)
+        panel = getattr(self, "dxs_panel", None)
         query, self._island_query = getattr(self, "_island_query", None), None
+        panel_query, self._panel_query = getattr(self, "_panel_query", None), None
+        if panel_query is not None and panel is not None:
+            panel.receive_reply(str(reply or ""))
+            if notch is not None and reply and not panel.isVisible():
+                notch.show_reply(panel_query, str(reply))
+            return
+        if query is not None and reply:
+            self._log_panel_exchange(query, str(reply))
         if notch is None or not reply:
             return
         chat_visible = self.chat_window is not None and self.chat_window.isVisible()
@@ -2418,6 +2455,11 @@ class JarvisSystemTray:
 
     def _on_chat_busy_for_island(self) -> None:
         notch = getattr(self, "notch_window", None)
+        panel = getattr(self, "dxs_panel", None)
+        if panel is not None and getattr(self, "_panel_query", None) is not None:
+            panel.cancel_busy("Ainda estou respondendo outra coisa, um segundinho.")
+            self._panel_query = None
+            return
         if notch is not None and getattr(self, "_island_query", None) is not None:
             notch.show_reply(self._island_query, "Ainda estou respondendo outra coisa, um segundinho.")
             self._island_query = None
@@ -2469,6 +2511,142 @@ class JarvisSystemTray:
             self._wire_island(self.notch_window)
         self.notch_window.show()
 
+    # ── DXS panel ────────────────────────────────────────────────────
+    def _ensure_dxs_panel(self):
+        panel = getattr(self, "dxs_panel", None)
+        if panel is not None:
+            return panel
+        from desktop_app.dxs_panel import DxsPanel, PanelHooks
+        from desktop_app.dxs_updater import local_version
+        from jarvis.config import load_settings
+
+        try:
+            cfg = load_settings()
+            accent = cfg.notch_accent_colour
+        except Exception:
+            accent = "#8b5cf6"
+        try:
+            info = local_version()
+            version = info.version if info else ""
+        except Exception:
+            version = ""
+        notch = lambda: getattr(self, "notch_window", None)  # noqa: E731
+        hooks = PanelHooks(
+            submit=self._panel_submit,
+            listen=self._island_listen,
+            media=lambda action: notch() and notch().press_media(action),
+            music=lambda: notch().music_snapshot() if notch() else None,
+            weather=lambda: notch().weather_snapshot() if notch() else None,
+            state=self._panel_state,
+            get_volume=self._spotify_volume,
+            set_volume=self._set_spotify_volume,
+            open_settings=self.show_settings,
+            connect_spotify=self.show_spotify_connect,
+            check_update=lambda: self.check_dxs_update(interactive=True),
+            open_memory_viewer=self.show_memory_viewer,
+            change_groq_key=self._change_groq_key,
+            restart_jarvis=self._restart_jarvis,
+            open_data_dir=self.open_data_directory,
+            clipboard_enabled=self._set_clipboard_history,
+            accent_changed=lambda colour: notch() and notch().set_accent(colour),
+            settings=load_settings,
+        )
+        self.dxs_panel = DxsPanel(hooks, accent=accent, version=version)
+        self.dxs_panel.visibility_changed.connect(
+            lambda shown: notch() and notch().set_panel_open(shown))
+        return self.dxs_panel
+
+    def open_dxs_panel(self, page: Optional[str] = None) -> None:
+        """Click on the island (or the tray item): open or close the DXS panel."""
+        try:
+            self._ensure_dxs_panel().toggle(page)
+        except Exception as exc:
+            debug_log(f"dxs panel failed: {type(exc).__name__}: {exc}", "desktop")
+
+    def _panel_submit(self, text: str) -> None:
+        panel = getattr(self, "dxs_panel", None)
+        if not self.is_listening:
+            if panel is not None:
+                panel.receive_reply("O Jarvis está desligado. Ligue pelo menu da bandeja e tente de novo.")
+            return
+        chat = self._ensure_chat_window()
+        chat._submit_fn = self._chat_submit_fn
+        self._panel_query = text
+        chat._send_text(text)
+
+    def _log_panel_exchange(self, heard: str, reply: str) -> None:
+        """Voice and island exchanges also show up in the panel conversation."""
+        panel = getattr(self, "dxs_panel", None)
+        if panel is not None:
+            panel.log_exchange(heard, reply)
+            return
+        try:
+            from jarvis.utils.dxs_stores import ConversationLog, conversation_path
+            log = ConversationLog(conversation_path())
+            log.add("user", heard)
+            log.add("jarvis", reply)
+        except Exception as exc:
+            debug_log(f"panel conversation log failed: {exc}", "desktop")
+
+    def _panel_state(self) -> tuple:
+        from desktop_app.notch import STATE_LABELS
+        from desktop_app.themes import COLORS
+        from jarvis.activity import JarvisState, get_jarvis_state
+
+        if not self.is_listening:
+            return "Desligado", COLORS["error"]
+        state = get_jarvis_state().state
+        colour = {JarvisState.LISTENING: COLORS["accent_secondary"], JarvisState.THINKING: COLORS["warning"],
+                  JarvisState.SPEAKING: COLORS["accent_secondary"]}.get(state, COLORS["success"])
+        return STATE_LABELS.get(state, "Pronto"), colour
+
+    def _spotify_volume(self) -> Optional[int]:
+        from jarvis.utils.windows_pc import PcControlError, get_pc_backend
+        try:
+            return get_pc_backend().set_volume("spotify", None, None, None).level
+        except PcControlError:
+            return None
+
+    def _set_spotify_volume(self, level: int) -> None:
+        from jarvis.utils.windows_pc import PcControlError, get_pc_backend
+        try:
+            get_pc_backend().set_volume("spotify", int(level), None, None)
+        except PcControlError as exc:
+            debug_log(f"spotify volume failed: {exc}", "desktop")
+
+    def _change_groq_key(self) -> None:
+        from desktop_app.dxs_key_dialog import GroqKeyDialog
+        if GroqKeyDialog().exec() == QDialog.DialogCode.Accepted:
+            self._restart_jarvis()
+
+    def _restart_jarvis(self) -> None:
+        if self.is_listening:
+            self.stop_daemon()
+        self.start_daemon()
+
+    # ── clipboard history (Copiados) ─────────────────────────────────
+    def _start_clipboard_history(self, enabled: bool) -> None:
+        self._clipboard_history_on = bool(enabled)
+        clipboard = QApplication.clipboard()
+        if clipboard is not None and not getattr(self, "_clipboard_hooked", False):
+            clipboard.dataChanged.connect(self._on_clipboard_changed)
+            self._clipboard_hooked = True
+
+    def _set_clipboard_history(self, enabled: bool) -> None:
+        self._start_clipboard_history(enabled)
+
+    def _on_clipboard_changed(self) -> None:
+        if not getattr(self, "_clipboard_history_on", False):
+            return
+        from jarvis.utils.dxs_stores import ClipboardHistory, clipboard_path, should_skip_clipboard
+        try:
+            mime = QApplication.clipboard().mimeData()
+            if mime is None or not mime.hasText() or should_skip_clipboard(mime.formats()):
+                return
+            ClipboardHistory(clipboard_path()).add(mime.text())
+        except Exception as exc:
+            debug_log(f"clipboard history failed: {type(exc).__name__}", "desktop")
+
     def show_spotify_connect(self) -> None:
         from desktop_app.spotify_connect import SpotifyConnectDialog
         SpotifyConnectDialog().exec()
@@ -2481,9 +2659,13 @@ class JarvisSystemTray:
             payload = json.loads(line[len(DXS_SAY_PREFIX):])
         except Exception:
             return
+        if not isinstance(payload, dict):
+            return
+        heard, reply = str(payload.get("heard") or ""), str(payload.get("reply") or "")
         notch = getattr(self, "notch_window", None)
-        if notch is not None and isinstance(payload, dict):
-            notch.show_reply(str(payload.get("heard") or ""), str(payload.get("reply") or ""))
+        if notch is not None:
+            notch.show_reply(heard, reply)
+        self._log_panel_exchange(heard, reply)
 
     def _on_reminder_due(self, text: str) -> None:
         """Alert for a due reminder: sound, notification and the notch."""
@@ -2746,7 +2928,7 @@ class JarvisSystemTray:
         self._voice_pause_timer.setSingleShot(True)
         self._voice_pause_timer.setInterval(10000)
         self._voice_pause_timer.timeout.connect(self._voice_pause_timed_out)
-        self.voice_pause_action = QAction("⏸️ Pause Voice Listening")
+        self.voice_pause_action = QAction("⏸️ Pausar a escuta")
         self.voice_pause_action.setToolTip("Keep text chat and dictation available while voice listening is paused")
         self.voice_pause_action.setEnabled(False)
         self.voice_pause_action.triggered.connect(self.toggle_voice_pause)
@@ -2759,11 +2941,11 @@ class JarvisSystemTray:
             self._voice_pause_request_id = None
             self._voice_pause_state = False
             self._voice_pause_owner = owner if active else None
-            self.voice_pause_action.setText("⏸️ Pause Voice Listening")
+            self.voice_pause_action.setText("⏸️ Pausar a escuta")
             if active:
-                self.status_action.setText("🟢 Status: Listening")
+                self.status_action.setText("🟢 Ouvindo")
             elif not self.is_listening:
-                self.status_action.setText("⚪ Status: Stopped")
+                self.status_action.setText("⚪ Desligado")
         self.voice_pause_action.setEnabled(active and self._voice_pause_request_id is None)
 
     def toggle_voice_pause(self) -> None:
@@ -2777,7 +2959,7 @@ class JarvisSystemTray:
         request_id = str(uuid.uuid4())
         self._voice_pause_request_id = request_id
         self.voice_pause_action.setEnabled(False)
-        self.voice_pause_action.setText("⏳ Pausing Voice Listening…" if paused else "⏳ Resuming Voice Listening…")
+        self.voice_pause_action.setText("⏳ Pausando a escuta…" if paused else "⏳ Voltando a escutar…")
         self._voice_pause_timer.start()
         debug_log(f"requesting voice pause: {paused}", "desktop")
         try:
@@ -2824,9 +3006,9 @@ class JarvisSystemTray:
         self._voice_pause_timer.stop()
         self._voice_pause_request_id = None
         self._voice_pause_state = status['paused']
-        self.voice_pause_action.setText("▶️ Resume Voice Listening" if status['paused'] else "⏸️ Pause Voice Listening")
+        self.voice_pause_action.setText("▶️ Voltar a escutar" if status['paused'] else "⏸️ Pausar a escuta")
         self.voice_pause_action.setEnabled(True)
-        self.status_action.setText("🟠 Status: Voice paused (chat available)" if status['paused'] else "🟢 Status: Listening")
+        self.status_action.setText("🟠 Voz pausada (chat funciona)" if status['paused'] else "🟢 Ouvindo")
         self.tray_icon.setToolTip("Jarvis: voice paused" if status['paused'] else "Jarvis: listening")
         self.log_signals.new_log.emit("⏸️ Voice listening paused. Text chat and dictation remain available.\n"
                                       if status['paused'] else "🎤 Voice listening resumed.\n")
@@ -2836,9 +3018,9 @@ class JarvisSystemTray:
         self._voice_pause_timer.stop()
         self._voice_pause_request_id = None
         self._voice_pause_state = None
-        self.voice_pause_action.setText("⏸️ Pause Voice Listening")
+        self.voice_pause_action.setText("⏸️ Pausar a escuta")
         self.voice_pause_action.setEnabled(self.is_listening and not self._daemon_stop_expected)
-        self.status_action.setText("⚠️ Status: Voice state unknown")
+        self.status_action.setText("⚠️ Estado da voz desconhecido")
         self.tray_icon.setToolTip("Jarvis: voice state unknown")
         self.log_signals.new_log.emit(f"⚠️ {message}\n")
 
@@ -3011,8 +3193,8 @@ class JarvisSystemTray:
                 self.log_signals.new_log.emit("🚀 Jarvis daemon started\n")
 
             self.is_listening = True
-            self.toggle_action.setText("⏻ Turn Off")
-            self.status_action.setText("🟢 Status: Listening")
+            self.toggle_action.setText("⏻ Desligar o Jarvis")
+            self.status_action.setText("🟢 Ouvindo")
             self.update_icon()
             self._set_chat_daemon_status("running")
 
@@ -3049,8 +3231,8 @@ class JarvisSystemTray:
         if self.is_listening:
             self.is_listening = False
             self._chat_submit_fn = None
-            self.toggle_action.setText("▶️ Turn On")
-            self.status_action.setText("⚪ Status: Stopped")
+            self.toggle_action.setText("▶️ Ligar o Jarvis")
+            self.status_action.setText("⚪ Desligado")
             self.update_icon()
             self._set_chat_daemon_status("crashed")
             self._set_face_asleep()
@@ -3346,8 +3528,8 @@ class JarvisSystemTray:
 
             self._daemon_stop_expected = False
             self.is_listening = False
-            self.toggle_action.setText("▶️ Turn On")
-            self.status_action.setText("⚪ Status: Stopped")
+            self.toggle_action.setText("▶️ Ligar o Jarvis")
+            self.status_action.setText("⚪ Desligado")
             self.update_icon()
             self._set_chat_daemon_status("stopped")
             # Reset face to asleep so it doesn't look ready while daemon is down
@@ -3397,8 +3579,8 @@ class JarvisSystemTray:
                 self._chat_submit_fn = None
                 if self.is_listening:
                     self.is_listening = False
-                    self.toggle_action.setText("▶️ Turn On")
-                    self.status_action.setText("⚪ Status: Stopped")
+                    self.toggle_action.setText("▶️ Ligar o Jarvis")
+                    self.status_action.setText("⚪ Desligado")
                     self.update_icon()
                     self._set_chat_daemon_status("crashed")
                     # Reset face to asleep so it doesn't look ready while daemon is down
@@ -3427,6 +3609,10 @@ class JarvisSystemTray:
             self.stop_daemon(show_diary_dialog=not skip_diary)
 
         debug_log("desktop app shutting down", "desktop")
+        panel = getattr(self, "dxs_panel", None)
+        if panel is not None:
+            panel.shutdown()
+            panel.hide()
         self.tray_icon.hide()
         self.app.quit()
 

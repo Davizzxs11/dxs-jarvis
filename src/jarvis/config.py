@@ -311,6 +311,8 @@ class Settings:
     notch_hide_in_fullscreen: bool
     whatsapp_contacts: Dict[str, str]
     spotify_client_id: str
+    dxs_user_name: str
+    dxs_clipboard_history: bool
 
 
 
@@ -730,6 +732,8 @@ def get_default_config() -> Dict[str, Any]:
         "notch_hide_in_fullscreen": True,  # Get out of the way in games/videos
         "whatsapp_contacts": [],  # ["mae -> 5511999999999"] for sendWhatsApp
         "spotify_client_id": "",  # Spotify developer app Client ID (PKCE, Premium)
+        "dxs_user_name": "",  # Name in the DXS panel greeting (empty: Windows user)
+        "dxs_clipboard_history": True,  # Keep a local history of copied text
     }
 
 
@@ -1102,4 +1106,6 @@ def load_settings() -> Settings:
         notch_hide_in_fullscreen=bool(merged.get("notch_hide_in_fullscreen", True)),
         whatsapp_contacts=whatsapp_contacts,
         spotify_client_id=str(merged.get("spotify_client_id", "") or "").strip(),
+        dxs_user_name=str(merged.get("dxs_user_name", "") or "").strip()[:40],
+        dxs_clipboard_history=bool(merged.get("dxs_clipboard_history", True)),
     )

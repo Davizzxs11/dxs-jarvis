@@ -1,0 +1,207 @@
+"""DXS panel: pages, conversation routing, stores behind the pages, island click."""
+
+import math
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from desktop_app.dxs_panel import (
+    PAGE_KEYS,
+    countdown,
+    day_label,
+    default_user_name,
+    greeting_for,
+    radial_layout,
+)
+
+
+class TestHelpers:
+    def test_greeting_follows_the_time_of_day(self):
+        assert greeting_for(datetime(2026, 12, 19, 7, 0), "Davi") == "Bom dia, Davi!"
+        assert greeting_for(datetime(2026, 12, 19, 14, 0), "Davi") == "Boa tarde, Davi!"
+        assert greeting_for(datetime(2026, 12, 19, 22, 0), "") == "Boa noite!"
+
+    def test_default_name_uses_the_windows_user(self, monkeypatch):
+        monkeypatch.setenv("USERNAME", "davi.oliveira")
+        assert default_user_name("") == "Davi"
+        assert default_user_name("davizinho") == "Davizinho"
+
+    def test_day_label_and_countdown(self):
+        now = datetime(2026, 12, 19, 10, 0)
+        assert day_label(now + timedelta(hours=2), now) == "hoje"
+        assert day_label(now + timedelta(days=1), now) == "amanhã"
+        assert countdown(now + timedelta(minutes=25), now) == "em 25 min"
+        assert countdown(now + timedelta(hours=2, minutes=5), now) == "em 2h05"
+        assert countdown(now - timedelta(minutes=1), now) == "agora"
+
+    def test_radial_layout_places_every_node_by_depth(self):
+        nodes = [{"id": i} for i in ("root", "a", "b", "a1", "a2")]
+        edges = [{"source": "root", "target": "a"}, {"source": "root", "target": "b"},
+                 {"source": "a", "target": "a1"}, {"source": "a", "target": "a2"}]
+        layout = radial_layout(nodes, edges)
+        assert set(layout) == {n["id"] for n in nodes}
+        assert layout["root"][1] == 0 and layout["a"][1] == 1 and layout["a2"][1] == 2
+        # a has two leaves, b one: a gets twice the angle
+        assert 0 <= layout["a"][0] < layout["b"][0] <= 2 * math.pi
+
+
+@pytest.fixture
+def panel(qapp, tmp_path):
+    from desktop_app.dxs_panel import DxsPanel, PanelHooks
+
+    sent = []
+    cfg = SimpleNamespace(db_path=str(tmp_path / "jarvis.db"), dxs_user_name="Davi",
+                          dxs_clipboard_history=True, notch_hide_in_fullscreen=True,
+                          llm_provider="ollama", llm_base_url="", llm_api_key="",
+                          llm_chat_model="", fast_model="")
+    hooks = PanelHooks(settings=lambda: cfg, submit=sent.append,
+                       state=lambda: ("Pronto", "#22c55e"))
+    widget = DxsPanel(hooks, data_dir=tmp_path, version="9.9.9")
+    widget.sent = sent
+    yield widget
+    widget.shutdown()
+    widget.hide()
+
+
+class TestPanel:
+    def test_every_page_opens(self, panel, qapp):
+        panel.open_panel("home")
+        for key in PAGE_KEYS:
+            panel.show_page(key)
+            qapp.processEvents()
+            assert panel.stack.currentWidget() is panel.pages[key]
+            assert panel.sidebar.current == key
+        panel.wait_for_jobs()
+
+    def test_typed_message_goes_to_jarvis_and_reply_comes_back(self, panel, tmp_path):
+        from jarvis.utils.dxs_stores import ConversationLog
+
+        panel.open_panel("chat")
+        panel.pages["chat"].composer.input.setText("Oi Jarvis")
+        panel.pages["chat"].composer.input.returnPressed.emit()
+        assert panel.sent == ["Oi Jarvis"]
+        assert panel.busy
+        panel.submit("outra")  # still answering: not sent twice
+        assert panel.sent == ["Oi Jarvis"]
+        panel.receive_reply("Olá, Davi!")
+        assert not panel.busy
+        saved = [m["text"] for m in ConversationLog(tmp_path / "conversa_painel.json").recent()]
+        assert saved == ["Oi Jarvis", "Olá, Davi!"]
+
+    def test_voice_exchanges_show_in_the_conversation(self, panel):
+        panel.log_exchange("que horas são", "São dez horas.")
+        assert [m["role"] for m in panel.conversation] == ["user", "jarvis"]
+        panel.clear_conversation()
+        assert panel.conversation == []
+
+    def test_tasks_page_adds_and_counts(self, panel):
+        panel.open_panel("tasks")
+        page = panel.pages["tasks"]
+        page.input.setText("comprar pasta térmica")
+        page._add()
+        assert [t.text for t in panel.task_store.pending()] == ["comprar pasta térmica"]
+        assert panel.sidebar.badges["tasks"] == 1
+
+    def test_reminders_page_understands_plain_times(self, panel):
+        panel.open_panel("reminders")
+        page = panel.pages["reminders"]
+        page.what.setText("tomar água")
+        page.when.setText("10 min")
+        page._add()
+        pending = panel.reminder_store.pending()
+        assert [r.text for r in pending] == ["tomar água"]
+        assert pending[0].due_dt > datetime.now()
+        page.what.setText("algo")
+        page.when.setText("qualquer hora")
+        page._add()
+        assert not page.error.isHidden()
+        assert len(panel.reminder_store.pending()) == 1
+
+    def test_clipboard_row_copies_again(self, panel, qapp):
+        panel.clip_store.add("texto antigo")
+        panel.open_panel("clipboard")
+        page = panel.pages["clipboard"]
+        page._rebuild(force=True)
+        rows = [page.list.itemAt(i).widget() for i in range(page.list.count())]
+        row = next(w for w in rows if w is not None and hasattr(w, "clip"))
+        page._copy(row)
+        assert qapp.clipboard().text() == "texto antigo"
+
+    def test_accent_change_reaches_the_widgets(self, panel):
+        panel.set_accent("#22c55e")
+        assert panel.sidebar.accent.name() == "#22c55e"
+        assert panel.pages["home"].composer.accent.name() == "#22c55e"
+
+    def test_toggle_closes_an_open_panel(self, panel):
+        panel.open_panel()
+        assert panel.isVisible()
+        panel.toggle()
+        assert panel._closing
+
+
+class TestIslandOpensPanel:
+    def test_click_on_the_island_header_opens_the_panel(self, qapp):
+        from PyQt6.QtCore import QPointF, Qt
+        from PyQt6.QtGui import QMouseEvent
+        from PyQt6.QtCore import QEvent
+        from desktop_app.notch import NotchWindow
+
+        island = NotchWindow()
+        opened = []
+        island.open_panel_fn = opened.append
+        event = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(island.width() / 2, 10),
+                            QPointF(island.width() / 2, 10), Qt.MouseButton.LeftButton,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        island.mousePressEvent(event)
+        assert opened == [None]
+
+    def test_island_stays_compact_while_the_panel_is_open(self, qapp):
+        from desktop_app.notch import NotchWindow
+
+        island = NotchWindow()
+        island._hovered = True
+        assert island._mode() == "panel"
+        island.set_panel_open(True)
+        island._hovered = True
+        assert island._mode() == "collapsed"
+        island.set_panel_open(False)
+        island._hovered = True
+        assert island._mode() == "panel"
+
+
+class TestTaskTool:
+    def test_voice_can_add_list_and_finish_tasks(self, tmp_path):
+        from jarvis.tools.builtin.pc_control import TaskListTool
+        from jarvis.utils.dxs_stores import TaskStore
+
+        cfg = SimpleNamespace(db_path=str(tmp_path / "jarvis.db"))
+        printed = []
+        context = SimpleNamespace(cfg=cfg, user_print=printed.append)
+        tool = TaskListTool()
+        assert tool.run({"action": "add", "text": "lavar o carro"}, context).success
+        listing = tool.run({"action": "list"}, context)
+        assert "lavar o carro" in listing.reply_text
+        assert tool.run({"action": "done", "text": "carro"}, context).success
+        assert TaskStore(tmp_path / "tarefas.json").pending() == []
+        assert not tool.run({"action": "remove", "text": "nada disso"}, context).success
+
+
+class TestTrayMenu:
+    def test_menu_has_header_panel_entry_and_tools(self, qapp, monkeypatch):
+        from desktop_app.app import JarvisSystemTray
+        from PyQt6.QtWidgets import QSystemTrayIcon
+
+        tray = JarvisSystemTray.__new__(JarvisSystemTray)
+        tray.tray_icon = QSystemTrayIcon()
+        monkeypatch.setattr(tray, "_maybe_add_cuda_recovery_action", lambda: None)
+        tray.create_menu()
+        try:
+            texts = [a.text() for a in tray.menu.actions()]
+            assert "✨ Abrir painel DXS" in texts
+            assert "🧰 Ferramentas" in texts
+            assert "📝 Ver registros" in [a.text() for a in tray.tools_menu.actions()]
+        finally:
+            tray._voice_pause_timer.stop()
+            tray.menu.deleteLater()
+            tray.tray_icon.deleteLater()

@@ -127,5 +127,7 @@
   "notch_accent_colour": "#8b5cf6",
   "notch_hide_in_fullscreen": true,
   "whatsapp_contacts": [],
-  "spotify_client_id": ""
+  "spotify_client_id": "",
+  "dxs_user_name": "",
+  "dxs_clipboard_history": true
 }

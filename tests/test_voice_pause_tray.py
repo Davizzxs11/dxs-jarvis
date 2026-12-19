@@ -22,7 +22,7 @@ def pause_tray(qapp):
     tray.daemon_thread = None
     tray.daemon_process = SimpleNamespace(stdin=io.StringIO())
     tray.log_signals = LogSignals()
-    tray.status_action = QAction('🟢 Status: Listening')
+    tray.status_action = QAction('🟢 Ouvindo')
     tray.tray_icon = Mock()
     tray._initialise_voice_pause_controls()
     tray._sync_voice_pause_controls()
@@ -49,21 +49,21 @@ def test_source_pause_waits_for_matching_acknowledgement(pause_tray):
     request = request_from(tray)
     assert request['paused'] is True
     assert not tray.voice_pause_action.isEnabled()
-    assert 'Voice paused' not in tray.status_action.text()
+    assert 'Voz pausada' not in tray.status_action.text()
     acknowledge(tray, {'request_id': 'wrong-request'}, True)
     assert not tray.voice_pause_action.isEnabled()
     acknowledge(tray, request, True)
-    assert 'Resume' in tray.voice_pause_action.text()
+    assert 'Voltar' in tray.voice_pause_action.text()
     assert tray.voice_pause_action.isEnabled()
-    assert 'Voice paused' in tray.status_action.text()
+    assert 'Voz pausada' in tray.status_action.text()
     assert tray.is_listening
 
     tray.voice_pause_action.trigger()
     request = request_from(tray)
     assert request['paused'] is False
     acknowledge(tray, request, False)
-    assert 'Pause' in tray.voice_pause_action.text()
-    assert tray.status_action.text() == '🟢 Status: Listening'
+    assert 'Pausar' in tray.voice_pause_action.text()
+    assert tray.status_action.text() == '🟢 Ouvindo'
 
 
 def test_old_daemon_acknowledgement_cannot_pause_replacement(pause_tray):
@@ -74,16 +74,16 @@ def test_old_daemon_acknowledgement_cannot_pause_replacement(pause_tray):
     tray.daemon_process = SimpleNamespace(stdin=io.StringIO())
     tray._sync_voice_pause_controls()
     acknowledge(tray, request, True, owner=previous)
-    assert 'Resume' not in tray.voice_pause_action.text()
-    assert 'Voice paused' not in tray.status_action.text()
+    assert 'Voltar' not in tray.voice_pause_action.text()
+    assert 'Voz pausada' not in tray.status_action.text()
 
 
 def test_timeout_reports_unknown_instead_of_success(pause_tray):
     tray = pause_tray
     tray.voice_pause_action.trigger()
     tray._voice_pause_timed_out()
-    assert 'unknown' in tray.status_action.text().lower()
-    assert 'Resume' not in tray.voice_pause_action.text()
+    assert 'desconhecido' in tray.status_action.text().lower()
+    assert 'Voltar' not in tray.voice_pause_action.text()
     assert tray.voice_pause_action.isEnabled()
 
 
@@ -91,15 +91,15 @@ def test_broken_pipe_does_not_claim_voice_is_paused(pause_tray):
     tray = pause_tray
     tray.daemon_process.stdin.close()
     tray.voice_pause_action.trigger()
-    assert 'unknown' in tray.status_action.text().lower()
-    assert 'Voice paused' not in tray.status_action.text()
+    assert 'desconhecido' in tray.status_action.text().lower()
+    assert 'Voz pausada' not in tray.status_action.text()
 
 
 def test_unavailable_capture_does_not_claim_pause_success(pause_tray):
     tray = pause_tray
     tray.voice_pause_action.trigger()
     acknowledge(tray, request_from(tray), None, available=False)
-    assert 'Voice paused' not in tray.status_action.text()
+    assert 'Voz pausada' not in tray.status_action.text()
     assert tray.voice_pause_action.isEnabled()
 
 
@@ -110,8 +110,8 @@ def test_bundled_pause_uses_the_same_confirmed_ui(pause_tray, monkeypatch):
     tray._sync_voice_pause_controls()
     monkeypatch.setattr(daemon, 'set_voice_listening_paused', lambda paused: paused)
     tray.voice_pause_action.trigger()
-    assert 'Resume' in tray.voice_pause_action.text()
-    assert 'Voice paused' in tray.status_action.text()
+    assert 'Voltar' in tray.voice_pause_action.text()
+    assert 'Voz pausada' in tray.status_action.text()
     assert tray.is_listening
 
 
@@ -125,7 +125,7 @@ def test_stopped_daemon_disables_pause_and_discards_pending_ack(pause_tray):
     tray._sync_voice_pause_controls()
     acknowledge(tray, request, True, owner=owner)
     assert not tray.voice_pause_action.isEnabled()
-    assert 'Resume' not in tray.voice_pause_action.text()
+    assert 'Voltar' not in tray.voice_pause_action.text()
 
 
 @pytest.mark.parametrize('paused', ['true', 1, None])
@@ -134,7 +134,7 @@ def test_malformed_acknowledgement_cannot_claim_pause(pause_tray, paused):
     tray.voice_pause_action.trigger()
     acknowledge(tray, request_from(tray), paused)
     assert not tray.voice_pause_action.isEnabled()
-    assert 'Voice paused' not in tray.status_action.text()
+    assert 'Voz pausada' not in tray.status_action.text()
 
 
 def test_late_acknowledgement_cannot_replace_unknown_state(pause_tray):
@@ -143,8 +143,8 @@ def test_late_acknowledgement_cannot_replace_unknown_state(pause_tray):
     request = request_from(tray)
     tray._voice_pause_timed_out()
     acknowledge(tray, request, True)
-    assert 'unknown' in tray.status_action.text().lower()
-    assert 'Resume' not in tray.voice_pause_action.text()
+    assert 'desconhecido' in tray.status_action.text().lower()
+    assert 'Voltar' not in tray.voice_pause_action.text()
 
 
 def test_voice_acknowledgements_stay_out_of_activity_log():

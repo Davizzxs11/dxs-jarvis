@@ -1,5 +1,6 @@
-1.5.0
-- Ilha nova: animacao de mola, brilho na cor da capa do album, barra de progresso da musica, borda girando quando pensa, sininho nos lembretes.
-- Converse pela ilha: Ctrl+Alt+J ou passe o mouse, digite em "Pergunte ao Jarvis" e a resposta aparece ali, letra por letra.
-- Botao de microfone: o Jarvis escuta na hora, sem dizer "Jarvis".
-- "Fecha a aba do YouTube" e "fecha o Discord" funcionam.
+1.6.0
+- Painel DXS: clique na ilha e abre um painel com Inicio, Conversa, Memoria, Tarefas, Lembretes, Musica, Copiados, Meu PC, Cerebro e Configuracoes.
+- Mapa animado da memoria, tarefas e lembretes com formulario, player com volume do Spotify, historico do Ctrl+C, medidores do PC e limpeza rapida.
+- Cerebro: veja qual IA esta em uso, teste a chave, troque os modelos e teste a IA direto.
+- Pela voz: "Jarvis, adiciona a tarefa..." agora vai pra sua lista.
+- Menu de opcoes novo, em portugues, arredondado e com status ao vivo.
