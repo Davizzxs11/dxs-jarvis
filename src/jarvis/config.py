@@ -313,6 +313,7 @@ class Settings:
     spotify_client_id: str
     dxs_user_name: str
     dxs_clipboard_history: bool
+    dxs_news_feeds: list
 
 
 
@@ -512,6 +513,20 @@ def _expand_model_reference(value: Any) -> Optional[str]:
     except Exception:
         is_a_path = False
     return _expand_path(raw) if is_a_path else raw
+
+
+def _parse_news_feeds(value) -> list:
+    """A list of http(s) feed URLs, from a list or one URL per line."""
+    if isinstance(value, str):
+        value = value.splitlines()
+    if not isinstance(value, (list, tuple)):
+        return []
+    feeds = []
+    for item in value:
+        url = str(item or "").strip()
+        if re.match(r"^https?://", url, re.IGNORECASE) and url not in feeds:
+            feeds.append(url)
+    return feeds[:8]
 
 
 def _parse_whatsapp_contacts(value: Any) -> Dict[str, str]:
@@ -734,6 +749,11 @@ def get_default_config() -> Dict[str, Any]:
         "spotify_client_id": "",  # Spotify developer app Client ID (PKCE, Premium)
         "dxs_user_name": "",  # Name in the DXS panel greeting (empty: Windows user)
         "dxs_clipboard_history": True,  # Keep a local history of copied text
+        "dxs_news_feeds": [  # RSS/Atom feeds read in the "Bom dia" briefing
+            "https://olhardigital.com.br/feed/",
+            "https://g1.globo.com/rss/g1/tecnologia/",
+            "https://rss.tecmundo.com.br/feed",
+        ],
     }
 
 
@@ -1108,4 +1128,5 @@ def load_settings() -> Settings:
         spotify_client_id=str(merged.get("spotify_client_id", "") or "").strip(),
         dxs_user_name=str(merged.get("dxs_user_name", "") or "").strip()[:40],
         dxs_clipboard_history=bool(merged.get("dxs_clipboard_history", True)),
+        dxs_news_feeds=_parse_news_feeds(merged.get("dxs_news_feeds")),
     )

@@ -93,6 +93,35 @@ The panel never talks to the daemon, Spotify or Windows itself: the tray app
 passes `PanelHooks`. The tray menu uses the same look (`style_menu`,
 `MenuHeader`): main actions first, the rest under **🧰 Ferramentas**.
 
+## Morning briefing (`briefing_overlay.py`, `jarvis/utils/briefing.py`)
+
+"☀ Meu dia" in the island's date row, "☀ Bom dia, Jarvis" on the panel's
+Início page and the tray item of the same name open a full-screen HUD in the
+accent colour (grid, particles, swirling orb, status "PREPARANDO",
+"FALANDO", "MUDO" or "OUVINDO").
+
+`collect_briefing_data` gathers, in parallel and off the UI thread: Open-Meteo
+weather with today's high, low and rain chance; up to three headlines from
+`dxs_news_feeds` (RSS or Atom, alternating feeds, shopping posts left out,
+http(s) links only, feed
+and image downloads capped in size); PC numbers; today's reminders; pending
+tasks. The current song comes from the island. `build_briefing` turns this
+into ordered segments (greeting with the date, weather, agenda or "agenda
+livre", one segment per headline, PC, music, closing), each with the sentence
+Jarvis says and its card. Missing data just drops its segment.
+
+Each sentence goes to the daemon with `__DXS_SPEAK__:{"id","text"}`; the
+daemon speaks it with the normal voice and answers
+`__DXS_SPOKE__:{"id","outcome"}`. The next card comes after the answer. With
+no voice (daemon off, TTS off, "unavailable") or when muted, sentences advance
+on an estimate of about 14 characters a second. `__DXS_HUSH__` stops the voice
+on mute, skip and close. Captions reveal word by word.
+
+The newest card sits above the orb; earlier ones line up below it (up to ten).
+At the end all cards spread into a grid and the microphone button listens.
+News cards open the article; the music card plays or pauses, or asks Jarvis
+to play the liked songs. Esc closes, M mutes, → or Space skips.
+
 ## Reminders
 
 `reminder` writes to `reminders.json` next to the database (file lock,

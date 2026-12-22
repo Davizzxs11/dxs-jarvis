@@ -177,6 +177,51 @@ def handle_dxs_listen_stdin_line(line: str) -> bool:
     return True
 
 
+DXS_SPEAK_IPC_PREFIX = "__DXS_SPEAK__:"
+DXS_HUSH_IPC_PREFIX = "__DXS_HUSH__"
+DXS_SPOKE_PREFIX = "__DXS_SPOKE__:"
+
+
+def handle_dxs_speak_stdin_line(line: str) -> bool:
+    """Speak a briefing line for the desktop and report when it ends.
+
+    ``__DXS_SPEAK__:{"id": "...", "text": "..."}`` speaks the text and prints
+    ``__DXS_SPOKE__:{"id": "...", "outcome": "completed"}`` when the voice
+    finishes, is interrupted or cannot speak. ``__DXS_HUSH__`` stops it.
+    """
+    stripped = line.strip()
+    if stripped == DXS_HUSH_IPC_PREFIX:
+        tts = _global_tts_engine
+        if tts is not None:
+            try:
+                tts.interrupt()
+            except Exception as exc:
+                debug_log(f"dxs hush failed ({type(exc).__name__})", "tts")
+        return True
+    if not stripped.startswith(DXS_SPEAK_IPC_PREFIX):
+        return False
+    try:
+        payload = json.loads(stripped[len(DXS_SPEAK_IPC_PREFIX):])
+        speech_id, text = str(payload.get("id") or ""), str(payload.get("text") or "")
+    except (ValueError, AttributeError):
+        return True
+
+    def report(outcome: str) -> None:
+        print(DXS_SPOKE_PREFIX + json.dumps({"id": speech_id, "outcome": outcome}), flush=True)
+
+    tts = _global_tts_engine
+    if tts is None or not getattr(tts, "enabled", True) or not text.strip():
+        report("unavailable")
+        return True
+    try:
+        tts.speak(text, terminal_callback=report)
+        debug_log(f"dxs briefing line queued ({len(text)} chars)", "tts")
+    except Exception as exc:
+        debug_log(f"dxs speak failed ({type(exc).__name__})", "tts")
+        report("unavailable")
+    return True
+
+
 def request_stop() -> None:
     """Request the daemon to stop gracefully."""
     global _global_stop_requested
@@ -1268,6 +1313,8 @@ def _run_daemon(smoke_test: bool = False) -> None:
                 if handle_voice_pause_stdin_line(stripped):
                     continue
                 if handle_dxs_listen_stdin_line(stripped):
+                    continue
+                if handle_dxs_speak_stdin_line(stripped):
                     continue
                 if handle_chat_cancel_stdin_line(stripped):
                     continue

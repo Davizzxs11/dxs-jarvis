@@ -129,5 +129,10 @@
   "whatsapp_contacts": [],
   "spotify_client_id": "",
   "dxs_user_name": "",
-  "dxs_clipboard_history": true
+  "dxs_clipboard_history": true,
+  "dxs_news_feeds": [
+    "https://olhardigital.com.br/feed/",
+    "https://g1.globo.com/rss/g1/tecnologia/",
+    "https://rss.tecmundo.com.br/feed"
+  ]
 }

@@ -50,6 +50,10 @@ Com conta **Premium**, o Jarvis dá play direto. Conecte uma vez: botão direito
 - **Cérebro**: qual IA está em uso, a chave, os modelos e um teste direto.
 - **Configurações**: seu nome, a cor do Jarvis e outros ajustes.
 
+## Bom dia, Jarvis
+
+Clique em **☀ Meu dia** na ilha (ou em **☀ Bom dia, Jarvis** no painel ou no menu). A tela vira um painel holográfico e o Jarvis fala o resumo do dia enquanto os cartões aparecem: data, clima com máxima, mínima e chance de chuva, lembretes e tarefas de hoje, três notícias com foto, como está o PC e a música. Clique numa notícia para abrir a matéria. **Esc** fecha, **M** silencia, **→** pula. As fontes das notícias ficam em Configurações → ⚡ DXS → "Notícias do Bom dia".
+
 ## Atualizações
 
 Ao abrir, o DXS Jarvis confere se tem versão nova e pergunta antes de atualizar. Também dá para procurar na hora: botão direito na barra → **🔄 Procurar atualização**. A atualização mantém sua chave, seus lembretes e a instalação.

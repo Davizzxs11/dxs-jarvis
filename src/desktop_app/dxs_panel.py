@@ -197,6 +197,7 @@ class PanelHooks:
         self.clipboard_enabled: Optional[Callable[[bool], None]] = None
         self.accent_changed: Optional[Callable[[str], None]] = None
         self.settings: Optional[Callable[[], Any]] = None         # loads Settings
+        self.briefing: Optional[Callable[[], None]] = None        # "Bom dia, Jarvis"
         for key, value in kwargs.items():
             setattr(self, key, value)
 
@@ -755,8 +756,13 @@ class HomePage(Page):
         right.setSpacing(0)
         right.addWidget(self.clock)
         right.addWidget(self.date)
+        self.morning = _button("☀  Bom dia, Jarvis", accent=True)
+        self.morning.setToolTip("Resumo do dia em tela cheia: clima, agenda, notícias, PC e música")
+        self.morning.clicked.connect(lambda: panel.hooks.call("briefing"))
         head = QHBoxLayout()
         head.addLayout(left, 1)
+        head.addWidget(self.morning, 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addSpacing(14)
         head.addLayout(right)
         self.body.addLayout(head)
 

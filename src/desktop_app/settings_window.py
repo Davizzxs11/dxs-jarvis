@@ -138,6 +138,9 @@ def _build_field_metadata() -> List[FieldMeta]:
       "Mantém neste PC uma lista do texto copiado (Ctrl+C), na tela Copiados do painel. "
       "Cópias marcadas por gerenciadores de senha são ignoradas",
       "dxs", "bool")
+    f("dxs_news_feeds", "Notícias do Bom dia",
+      "Feeds RSS lidos no resumo 'Bom dia, Jarvis' (um endereço por linha)",
+      "dxs", "list")
 
     # --- LLM & AI Models ---
     model_choices = [(mid, info["name"]) for mid, info in SUPPORTED_CHAT_MODELS.items()]

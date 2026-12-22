@@ -1,6 +1,5 @@
-1.6.0
-- Painel DXS: clique na ilha e abre um painel com Inicio, Conversa, Memoria, Tarefas, Lembretes, Musica, Copiados, Meu PC, Cerebro e Configuracoes.
-- Mapa animado da memoria, tarefas e lembretes com formulario, player com volume do Spotify, historico do Ctrl+C, medidores do PC e limpeza rapida.
-- Cerebro: veja qual IA esta em uso, teste a chave, troque os modelos e teste a IA direto.
-- Pela voz: "Jarvis, adiciona a tarefa..." agora vai pra sua lista.
-- Menu de opcoes novo, em portugues, arredondado e com status ao vivo.
+1.7.0
+- Bom dia, Jarvis: clique em "Meu dia" na ilha (ou no botao do painel) e a tela vira um painel holografico com o resumo do dia.
+- O Jarvis fala e os cartoes vao aparecendo: data, clima, lembretes, tarefas, noticias com foto, PC e musica.
+- Funciona a qualquer hora do dia. Esc fecha, M silencia, seta para a direita pula.
+- As fontes das noticias podem ser trocadas nas configuracoes.

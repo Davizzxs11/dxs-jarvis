@@ -205,3 +205,23 @@ class TestTrayMenu:
             tray._voice_pause_timer.stop()
             tray.menu.deleteLater()
             tray.tray_icon.deleteLater()
+
+
+class TestIslandBriefingPill:
+    def test_meu_dia_pill_starts_the_briefing(self, qapp):
+        from PyQt6.QtCore import QEvent, QPointF, Qt
+        from PyQt6.QtGui import QMouseEvent
+        from desktop_app.notch import NotchWindow
+
+        island = NotchWindow()
+        started = []
+        island.briefing_fn = lambda: started.append(True)
+        island._hovered = True
+        island.snap()
+        island.grab()  # paints the expanded island and lays out the pill
+        assert not island._briefing_rect.isNull()
+        centre = island._briefing_rect.center()
+        event = QMouseEvent(QEvent.Type.MouseButtonPress, centre, centre, Qt.MouseButton.LeftButton,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        island.mousePressEvent(event)
+        assert started == [True]

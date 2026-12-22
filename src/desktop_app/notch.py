@@ -383,6 +383,9 @@ class NotchWindow(QWidget):
         self.listen_fn: Optional[Callable[[], None]] = None
         # Clicking the island opens the DXS panel (page key or None)
         self.open_panel_fn: Optional[Callable[[Optional[str]], None]] = None
+        # "☀ Meu dia" pill in the date row starts the morning briefing
+        self.briefing_fn: Optional[Callable[[], None]] = None
+        self._briefing_rect = QRectF()
         self._panel_open = False
         self.input = QLineEdit(self)
         self.input.setPlaceholderText("Pergunte ao Jarvis…")
@@ -688,6 +691,12 @@ class NotchWindow(QWidget):
         if composer is not None and composer.contains(pos):
             self.activateWindow()
             self.input.setFocus(Qt.FocusReason.MouseFocusReason)
+            event.accept()
+            return
+        if (self.briefing_fn is not None and self._reveal > 0.8 and not self._briefing_rect.isNull()
+                and self._briefing_rect.adjusted(-3, -3, 3, 3).contains(pos)):
+            self._hovered = False
+            self.briefing_fn()
             event.accept()
             return
         for action, rect in self._button_rects.items():
@@ -1180,8 +1189,25 @@ class NotchWindow(QWidget):
         y0 = rect.top() + 47 + self._row_offset(0)
         p.setFont(body)
         p.setPen(QColor(COLORS["text_secondary"]))
+        date_text = format_date_pt(now)
         p.drawText(QRectF(left, y0, right - left, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   format_date_pt(now))
+                   date_text)
+        self._briefing_rect = QRectF()
+        if self.briefing_fn is not None:
+            date_w = QFontMetricsF(body).horizontalAdvance(date_text)
+            pill = QRectF(left + date_w + 10, y0 + 1, 74, 18)
+            self._briefing_rect = pill
+            hovered = self._mouse is not None and pill.adjusted(-3, -3, 3, 3).contains(self._mouse)
+            shimmer = 0.5 + 0.5 * math.sin(t * 2.2)
+            fill = QColor(self.accent)
+            fill.setAlpha(150 if hovered else int(60 + 40 * shimmer))
+            p.setPen(QPen(self.accent.lighter(150), 1))
+            p.setBrush(fill)
+            p.drawRoundedRect(pill, 9, 9)
+            p.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
+            p.setPen(QColor("#ffffff"))
+            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, "☀ Meu dia")
+            p.setFont(body)
         if self._weather and self._weather.get("temp") is not None:
             symbol = weather_symbol(self._weather.get("code"), self._weather.get("is_day", True))
             p.setPen(QColor(COLORS["text_primary"]))

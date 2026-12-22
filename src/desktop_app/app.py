@@ -27,6 +27,7 @@ warnings.filterwarnings('ignore', message='pkg_resources is deprecated',
 # Note: QtWebEngine is not used on macOS bundled apps due to sandbox/bundling issues
 # The Memory Viewer opens in the system browser instead (see MemoryViewerWindow)
 
+import json
 import subprocess
 import signal
 import psutil
@@ -123,8 +124,9 @@ def _should_emit_as_log(line: str) -> bool:
 
     from jarvis.tasks import TASK_EVENT_PREFIX
     from jarvis.dxs import DXS_SAY_PREFIX
+    from jarvis.daemon import DXS_SPOKE_PREFIX
     return not line.startswith((CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX, TASK_EVENT_PREFIX,
-                                DXS_SAY_PREFIX))
+                                DXS_SAY_PREFIX, DXS_SPOKE_PREFIX))
 
 
 def _background_tasks_enabled() -> bool:
@@ -1167,6 +1169,7 @@ class LogSignals(QObject):
     voice_status = pyqtSignal(object, str)
     task_event = pyqtSignal(str)
     dxs_say = pyqtSignal(str)
+    dxs_spoke = pyqtSignal(str)
 
     def dispatch_output(self, line: str) -> None:
         """Separate task protocol frames from user-facing activity lines."""
@@ -1825,6 +1828,7 @@ class JarvisSystemTray:
         self.log_signals.new_log.connect(self.log_viewer.append_log)
         self.log_signals.voice_status.connect(self._on_voice_pause_status)
         self.log_signals.dxs_say.connect(self._on_dxs_say)
+        self.log_signals.dxs_spoke.connect(self._on_dxs_spoke)
 
         # Create memory viewer window (hidden by default)
         self.memory_viewer = MemoryViewerWindow()
@@ -1958,6 +1962,10 @@ class JarvisSystemTray:
         self.panel_action = QAction("✨ Abrir painel DXS")
         self.panel_action.triggered.connect(lambda: self.open_dxs_panel())
         self.menu.addAction(self.panel_action)
+
+        self.briefing_action = QAction("☀️ Bom dia, Jarvis")
+        self.briefing_action.triggered.connect(self.show_briefing)
+        self.menu.addAction(self.briefing_action)
 
         # Chat window action
         self.chat_action = QAction("💬 Chat")
@@ -2405,6 +2413,7 @@ class JarvisSystemTray:
         notch.submit_fn = self._island_submit
         notch.listen_fn = self._island_listen
         notch.open_panel_fn = self.open_dxs_panel
+        notch.briefing_fn = self.show_briefing
         self._island_query: Optional[str] = None
         self._panel_query: Optional[str] = None
         self._start_island_hotkey()
@@ -2435,7 +2444,13 @@ class JarvisSystemTray:
         self._island_query = text
         chat._send_text(text)
 
+    def _show_reply_in_briefing(self, reply) -> None:
+        overlay = getattr(self, "briefing_overlay", None)
+        if overlay is not None and reply:
+            overlay.show_reply(str(reply))
+
     def _on_chat_reply_for_island(self, reply) -> None:
+        self._show_reply_in_briefing(reply)
         notch = getattr(self, "notch_window", None)
         panel = getattr(self, "dxs_panel", None)
         query, self._island_query = getattr(self, "_island_query", None), None
@@ -2511,6 +2526,86 @@ class JarvisSystemTray:
             self._wire_island(self.notch_window)
         self.notch_window.show()
 
+    # ── "Bom dia, Jarvis" briefing ───────────────────────────────────
+    def show_briefing(self) -> None:
+        """Full-screen morning briefing (island, panel or tray button)."""
+        try:
+            panel = getattr(self, "dxs_panel", None)
+            if panel is not None and panel.isVisible():
+                panel.close_panel()
+            overlay = self._ensure_briefing()
+            if overlay.isVisible() and overlay.phase != "idle":
+                overlay.raise_()
+                overlay.activateWindow()
+                return
+            overlay.start()
+        except Exception as exc:
+            debug_log(f"briefing failed: {type(exc).__name__}: {exc}", "desktop")
+
+    def _ensure_briefing(self):
+        overlay = getattr(self, "briefing_overlay", None)
+        if overlay is not None:
+            return overlay
+        from desktop_app.briefing_overlay import BriefingHooks, BriefingOverlay
+        from desktop_app.dxs_panel import default_user_name
+        from jarvis.config import load_settings
+        from jarvis.utils.briefing import collect_briefing_data
+
+        try:
+            accent = load_settings().notch_accent_colour
+        except Exception:
+            accent = "#8b5cf6"
+        notch = lambda: getattr(self, "notch_window", None)  # noqa: E731
+        hooks = BriefingHooks(
+            collect=lambda: collect_briefing_data(load_settings()),
+            speak=self._briefing_speak,
+            hush=self._briefing_hush,
+            listen=self._island_listen,
+            submit=self._island_submit,
+            media=lambda action: notch() and notch().press_media(action),
+            music=lambda: notch().music_snapshot() if notch() else None,
+            user_name=lambda: default_user_name(load_settings().dxs_user_name),
+        )
+        self.briefing_overlay = BriefingOverlay(hooks, accent=accent)
+        return self.briefing_overlay
+
+    def _daemon_write(self, line: str) -> bool:
+        process = self.daemon_process
+        if not self.is_listening or process is None or process.stdin is None:
+            return False
+        try:
+            process.stdin.write(line + "\n")
+            process.stdin.flush()
+            return True
+        except Exception as exc:
+            debug_log(f"daemon write failed: {exc}", "desktop")
+            return False
+
+    def _briefing_speak(self, speech_id: str, text: str) -> bool:
+        from jarvis.daemon import DXS_SPEAK_IPC_PREFIX
+        return self._daemon_write(DXS_SPEAK_IPC_PREFIX + json.dumps({"id": speech_id, "text": text}))
+
+    def _apply_accent(self, colour: str) -> None:
+        for name in ("notch_window", "briefing_overlay"):
+            window = getattr(self, name, None)
+            if window is not None:
+                window.set_accent(colour)
+
+    def _briefing_hush(self) -> None:
+        from jarvis.daemon import DXS_HUSH_IPC_PREFIX
+        self._daemon_write(DXS_HUSH_IPC_PREFIX)
+
+    def _on_dxs_spoke(self, line: str) -> None:
+        from jarvis.daemon import DXS_SPOKE_PREFIX
+        overlay = getattr(self, "briefing_overlay", None)
+        if overlay is None:
+            return
+        try:
+            payload = json.loads(line[len(DXS_SPOKE_PREFIX):])
+        except ValueError:
+            return
+        overlay.on_spoken(str(payload.get("id") or ""), str(payload.get("outcome") or ""))
+
     # ── DXS panel ────────────────────────────────────────────────────
     def _ensure_dxs_panel(self):
         panel = getattr(self, "dxs_panel", None)
@@ -2548,8 +2643,9 @@ class JarvisSystemTray:
             restart_jarvis=self._restart_jarvis,
             open_data_dir=self.open_data_directory,
             clipboard_enabled=self._set_clipboard_history,
-            accent_changed=lambda colour: notch() and notch().set_accent(colour),
+            accent_changed=self._apply_accent,
             settings=load_settings,
+            briefing=self.show_briefing,
         )
         self.dxs_panel = DxsPanel(hooks, accent=accent, version=version)
         self.dxs_panel.visibility_changed.connect(
@@ -2662,6 +2758,7 @@ class JarvisSystemTray:
         if not isinstance(payload, dict):
             return
         heard, reply = str(payload.get("heard") or ""), str(payload.get("reply") or "")
+        self._show_reply_in_briefing(reply)
         notch = getattr(self, "notch_window", None)
         if notch is not None:
             notch.show_reply(heard, reply)
@@ -3245,6 +3342,7 @@ class JarvisSystemTray:
         from jarvis.daemon import CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX
         from jarvis.tasks import TASK_EVENT_PREFIX
         from jarvis.dxs import DXS_SAY_PREFIX
+        from jarvis.daemon import DXS_SPOKE_PREFIX
         process = self.daemon_process
 
         try:
@@ -3269,6 +3367,8 @@ class JarvisSystemTray:
                     self.log_signals.task_event.emit(line)
                 elif line.startswith(DXS_SAY_PREFIX):
                     self.log_signals.dxs_say.emit(line)
+                elif line.startswith(DXS_SPOKE_PREFIX):
+                    self.log_signals.dxs_spoke.emit(line)
                 if _should_emit_as_log(line):
                     self.log_signals.new_log.emit(line)
         except Exception as e:
@@ -3613,6 +3713,10 @@ class JarvisSystemTray:
         if panel is not None:
             panel.shutdown()
             panel.hide()
+        overlay = getattr(self, "briefing_overlay", None)
+        if overlay is not None:
+            overlay.shutdown()
+            overlay.hide()
         self.tray_icon.hide()
         self.app.quit()
 
