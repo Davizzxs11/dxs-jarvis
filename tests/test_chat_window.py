@@ -1091,3 +1091,25 @@ class TestDxsChatLook:
         assert win.now_playing.isVisible()
         win.now_playing.set_track(None)
         assert not win.now_playing.isVisible()
+
+
+@pytest.mark.unit
+def test_music_news_after_the_window_is_gone_is_ignored(qapp, monkeypatch):
+    """The poll can finish while the window is being destroyed."""
+    import sys
+    from PyQt6 import sip
+    from desktop_app import notch
+    from desktop_app.chat_window import ChatWindow
+
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *exc: errors.append(exc[1]))
+    monkeypatch.setattr(notch._PcPollWorker, "start", lambda self: None)
+    win = ChatWindow()
+    win._music_worker = None
+    win._poll_music()
+    worker = win._music_worker
+    worker.done.emit("A - B", False)
+    assert not win.now_playing.isHidden()
+    sip.delete(win)
+    worker.done.emit("C - D", False)
+    assert errors == []

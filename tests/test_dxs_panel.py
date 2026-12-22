@@ -164,7 +164,7 @@ class TestIslandOpensPanel:
         assert island._mode() == "panel"
         island.set_panel_open(True)
         island._hovered = True
-        assert island._mode() == "collapsed"
+        assert island._mode() == "bar"
         island.set_panel_open(False)
         island._hovered = True
         assert island._mode() == "panel"
@@ -219,8 +219,7 @@ class TestIslandBriefingPill:
         island._hovered = True
         island.snap()
         island.grab()  # paints the expanded island and lays out the pill
-        assert not island._briefing_rect.isNull()
-        centre = island._briefing_rect.center()
+        centre = island._hot["briefing"].center()
         event = QMouseEvent(QEvent.Type.MouseButtonPress, centre, centre, Qt.MouseButton.LeftButton,
                             Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
         island.mousePressEvent(event)
@@ -266,7 +265,7 @@ def test_interface_has_no_dots_or_long_dashes():
     import desktop_app
 
     folder = Path(desktop_app.__file__).parent
-    for name in ("app", "briefing_overlay", "chat_window", "dxs_key_dialog", "dxs_panel", "dxs_ui", "notch",
+    for name in ("app", "briefing_overlay", "chat_window", "dxs_key_dialog", "dxs_panel", "dxs_ui", "island_art", "notch",
                  "spotify_connect", "update_dialog"):
         tree = ast.parse((folder / f"{name}.py").read_text(encoding="utf-8"))
         docs = {id(node.body[0].value) for node in ast.walk(tree)

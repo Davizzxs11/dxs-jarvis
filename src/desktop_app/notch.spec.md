@@ -3,35 +3,47 @@
 DXS edition additions on top of Jarvis. Text the user sees is Brazilian
 Portuguese.
 
-## Notch (`notch.py`)
+## Island (`notch.py`, `island_art.py`)
 
-A frameless, always-on-top island at the top centre of the primary screen,
-shown without activation. Its size follows damped springs (a small
-overshoot, then it settles) and a soft glow surrounds it. Modes, in priority
-order:
+A frameless, always-on-top drop of dark glass floating 8 px below the top edge
+of the primary screen, shown without activation. `island_art.py` holds the
+drawing (sphere, moving light, sky, ribbons, icons on motion), `notch.py` the
+state, physics and layout. Size, corners, drop-in and swell follow damped
+springs. The shadow is a real blur, recomputed only when the shape changes, and
+light moves inside the glass. Text uses the DXS fonts in
+`desktop_assets/fonts/` (cut from Saira, OFL). It is painted with QPainter, not
+Qt WebEngine, because it is always on. Modes, in priority order:
 
-- **Alert**: a due reminder opens it with a swinging bell, the text and a
-  countdown line; a click dismisses it.
-- **Panel** (hover, a click, or `Ctrl+Alt+J` from anywhere): rows fade in one
-  after another: the Portuguese date and the weather (Open-Meteo, every 20
-  minutes); the music card (cover, title scrolling when long, artist,
-  progress with times, previous / play-pause / next drawn as vector icons,
-  hover growth and a ripple on press); the activity label and next reminder;
-  and the composer ("Pergunte ao Jarvis…") with a microphone and a send
-  button. It stays open while the composer has focus or text; Esc closes it.
-- **Live activity**: what was heard and Jarvis's answer, typed out with a
-  caret, for spoken replies (the daemon prints `__DXS_SAY__:` lines) and for
-  questions typed in the island; thinking dots while an answer is pending.
-  It lasts long enough to read (5 to 14 seconds) or until clicked.
-- **Collapsed**: DXS mark (or the cover / a spinning record while music
-  plays), the clock with a blinking colon alternating every six seconds with
-  the song title, and on the right the activity (waveform while listening or
-  speaking, bouncing dots while thinking, a breathing dot when idle) or the
-  music equaliser. It widens for music and again while Jarvis is active.
+- **Alert**: a due reminder with a swinging bell, sound rings, a countdown
+  around it and two buttons: "Feito" and "Daqui a 10 min", which stores the
+  reminder again ten minutes ahead. A click elsewhere on it also dismisses it.
+- **Panel** (the mouse resting 110 ms, or `Ctrl+Alt+J`): rows arrive one after
+  another. Big clock with date and next reminder; weather tile with a living
+  sky (opens the briefing); player on a blurred copy of the cover, with a wavy
+  progress line that flattens when paused, or a button for the liked songs when
+  there is nothing to play; five shortcuts that grow under the mouse like a dock
+  (Meu dia, Painel, Tarefas, Lembrete, Curtidas); and the composer with
+  microphone and send. It stays open while the composer has focus or text; Esc
+  closes it. Lembrete leaves "me lembra de " ready to finish.
+- **Reply**: what was heard and Jarvis's answer, each word rising into place,
+  up to five lines, for spoken replies (the daemon prints `__DXS_SAY__:` lines)
+  and typed questions. While waiting, a light runs around the edge. It lasts
+  long enough to read (5 to 14 seconds) or until clicked, which opens Conversa.
+- **Voice**: ribbons of light while listening or speaking.
+- **Think**: a fast sphere, a light passing over the label and around the edge.
+- **Bar**: sphere, clock whose digits roll, weather and temperature. A click
+  opens the DXS panel.
 
-The glow and border take the cover's colour while music plays and violet
-otherwise (amber for reminders). A light sweeps the border every seven
-seconds; while thinking a conical gradient rotates around it.
+While music plays, a second drop splits from the bar joined by a liquid neck
+until they part. It carries the turning cover, a progress ring and an
+equaliser, and stretches for 4.5 seconds to say the name of a new song. It
+merges back when the island opens.
+
+The light takes the cover's colours while music plays, the accent otherwise and
+amber for reminders. The frame rate goes up to 125 a second only while
+something moves, 30 with music and 20 at rest, and drops on slow machines so
+painting never takes more than about half of one core. The window has two fixed sizes,
+so it does not resize during animations; clicks beside the island are ignored.
 
 Typed questions go through the shared chat conversation (the chat window is
 created hidden if needed) and the answer comes back to the island. The
@@ -49,7 +61,7 @@ whole monitor, except during a reminder or a live activity.
 
 ## DXS panel (`dxs_panel.py`, `dxs_ui.py`)
 
-Clicking the island header (or a live reply, which opens **Conversa**)
+Clicking the island at rest, its big clock or the "Painel" shortcut (or a live reply, which opens **Conversa**)
 toggles a frameless panel just below the island. While it is open the island
 stays collapsed. It closes with Esc, the close button, a second island click
 or a click outside, unless pinned. It slides down and fades in; pages slide
@@ -95,7 +107,7 @@ passes `PanelHooks`. The tray menu uses the same look (`style_menu`,
 
 ## Morning briefing (`briefing_overlay.py`, `desktop_assets/briefing/`, `jarvis/utils/briefing.py`)
 
-"☀ Meu dia" in the island's date row, "☀ Bom dia, Jarvis" on the panel's
+The weather tile and the "Meu dia" shortcut in the island, "☀ Bom dia, Jarvis" on the panel's
 Início page, the button in Configurações and the tray item open it full screen
 on the monitor under the mouse. The island hides meanwhile.
 
@@ -158,7 +170,7 @@ headlines, leaving code and links alone.
 atomic replace). The desktop `ReminderWatcher` checks every five seconds,
 marks due reminders as fired so each alerts once, and drops fired entries
 after a day. An alert plays the system sound, shows a tray notification and
-expands the notch for twelve seconds or until clicked. Clock times that
+opens the island until it is answered or times out. Clock times that
 already passed today mean tomorrow.
 
 ## PC tools (`jarvis/tools/builtin/pc_control.py`)

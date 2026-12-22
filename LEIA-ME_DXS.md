@@ -30,10 +30,14 @@ Com conta **Premium**, o Jarvis dá play direto. Conecte uma vez: botão direito
 
 ## A ilha no topo
 
-- **Passe o mouse** (ou aperte **Ctrl + Alt + J** de qualquer lugar) para abrir: data, clima, música com capa e progresso, próximo lembrete e a caixa **"Pergunte ao Jarvis…"**.
-- **Digite ali** e aperte Enter: a resposta aparece na própria ilha, letra por letra.
-- **🎙 Microfone**: o Jarvis escuta na hora, sem precisar dizer "Jarvis".
-- Ela muda sozinha: cresce quando o Jarvis ouve ou fala, gira a borda quando ele pensa, mostra a capa da música com o brilho na cor do álbum, e o sininho balança nos lembretes.
+A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a hora e o clima.
+
+- **Passe o mouse** (ou aperte **Ctrl + Alt + J** de qualquer lugar) para abrir: relógio grande, clima com céu animado, player com a capa, atalhos e a caixa **"Pergunte ao Jarvis…"**.
+- **Atalhos**: Meu dia, Painel, Tarefas, Lembrete (já deixa o "me lembra de" escrito) e Curtidas (toca suas músicas curtidas).
+- **Música tocando**: uma segunda gota se separa da ilha com a capa girando e o equalizador. Quando troca de música, ela estica e mostra o nome. As luzes pegam a cor da capa.
+- **Digite ali** e aperte Enter: a resposta aparece na própria ilha, palavra por palavra. Clique nela para abrir a conversa.
+- **Microfone**: o Jarvis escuta na hora, sem precisar dizer "Jarvis".
+- **Lembrete na hora certa**: o sino toca com dois botões, **Feito** e **Daqui a 10 min**.
 - Some quando um jogo ou vídeo está em tela cheia. Botão direito abre o menu.
 
 ## Painel DXS
@@ -52,7 +56,7 @@ Com conta **Premium**, o Jarvis dá play direto. Conecte uma vez: botão direito
 
 ## Bom dia, Jarvis
 
-Clique em **☀ Meu dia** na ilha (ou em **☀ Bom dia, Jarvis** no painel ou no menu). Funciona a qualquer hora. A tela inteira vira um palco: os pontos se juntam numa esfera que se mexe com a voz do Jarvis, e cada assunto ganha um cartão próprio.
+Clique em **Meu dia** ou no clima, na ilha (ou em **☀ Bom dia, Jarvis** no painel ou no menu). Funciona a qualquer hora. A tela inteira vira um palco: os pontos se juntam numa esfera que se mexe com a voz do Jarvis, e cada assunto ganha um cartão próprio.
 
 - **Clima** com céu animado, próximas horas e a semana
 - **Lembretes e tarefas** numa linha do tempo

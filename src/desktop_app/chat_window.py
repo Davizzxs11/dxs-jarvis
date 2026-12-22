@@ -931,8 +931,12 @@ class ChatWindow(QMainWindow):
             return
         from desktop_app.notch import _PcPollWorker
         self._music_worker = _PcPollWorker()
-        self._music_worker.done.connect(lambda track, _fs: self.now_playing.set_track(track))
+        self._music_worker.done.connect(self._on_music_polled)
         self._music_worker.start()
+
+    def _on_music_polled(self, track, _fullscreen: bool) -> None:
+        """A method, so Qt drops the connection when the window is destroyed."""
+        self.now_playing.set_track(track)
 
     def _stop(self) -> None:
         """Abandon the in-flight query. Never request_stop, which would

@@ -51,7 +51,7 @@ from desktop_app.dxs_ui import (
 SHADOW = 22
 PANEL_W = 1000
 PANEL_H = 640
-TOP_GAP = 50  # below the collapsed island
+TOP_GAP = 58  # below the collapsed island
 
 NAV_ITEMS = (
     ("home", "Início", "home"),

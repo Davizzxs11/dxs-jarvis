@@ -404,6 +404,12 @@ def icon_path(name: str) -> Tuple[QPainterPath, QPainterPath]:
         s.moveTo(12, 7.5)
         s.lineTo(12, 12)
         s.lineTo(15.2, 14)
+    elif name == "sun":
+        s.addEllipse(QPointF(12, 12), 4.3, 4.3)
+        for k in range(8):
+            ax, ay = math.cos(k * math.pi / 4), math.sin(k * math.pi / 4)
+            s.moveTo(12 + 7.4 * ax, 12 + 7.4 * ay)
+            s.lineTo(12 + 9.4 * ax, 12 + 9.4 * ay)
     elif name == "power":
         s.arcMoveTo(QRectF(5, 5.5, 14, 14), 60)
         s.arcTo(QRectF(5, 5.5, 14, 14), 60, 300)

@@ -28,6 +28,8 @@ Plugins = PyQt6/Qt6/plugins
 # Manual collection can conflict with hooks and cause crashes
 datas = [
     (str(src_path / 'desktop_app' / 'desktop_assets' / '*.png'), 'desktop_app/desktop_assets'),
+    (str(src_path / 'desktop_app' / 'desktop_assets' / 'fonts'), 'desktop_app/desktop_assets/fonts'),
+    (str(src_path / 'desktop_app' / 'desktop_assets' / 'briefing'), 'desktop_app/desktop_assets/briefing'),
 ]
 
 # Collect Piper TTS data files (espeak-ng-data is required for phonemization)

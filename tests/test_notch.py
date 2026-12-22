@@ -22,14 +22,6 @@ def test_weather_symbols(code, expected):
     assert weather_symbol(code) == expected
 
 
-def test_size_grows_with_progress():
-    from desktop_app.notch import notch_size
-
-    small, big = notch_size(0.0), notch_size(1.0)
-    assert small[0] < big[0] and small[1] < big[1]
-    assert notch_size(2.0) == big and notch_size(-1) == small
-
-
 def test_every_state_has_a_label():
     from jarvis.activity import JarvisState
     from desktop_app.notch import STATE_LABELS
@@ -53,21 +45,7 @@ def test_reminder_watcher_emits_due_reminders_once(qapp, tmp_path):
     assert seen == ["tomar água"]
 
 
-def test_alert_opens_the_island_without_media_buttons(qapp, tmp_path):
-    from desktop_app.notch import PANEL_W, NotchWindow, ReminderWatcher
-
-    watcher = ReminderWatcher(path_provider=lambda: tmp_path / "r.json")
-    notch = NotchWindow(reminder_watcher=watcher)
-    notch.show_alert("reunião")
-    notch.snap()
-    notch.grab()
-
-    assert notch._alert_active()
-    assert notch.shape_size()[0] == PANEL_W
-    assert notch._button_rects == {}
-
-
-def test_hover_opens_panel_with_media_buttons(qapp):
+def test_mouse_opens_the_player_the_shortcuts_and_the_composer(qapp):
     from jarvis.utils.windows_pc import PcBackend, set_pc_backend
     from desktop_app.notch import NotchWindow
 
@@ -85,50 +63,23 @@ def test_hover_opens_panel_with_media_buttons(qapp):
         notch._hovered = True
         notch.snap()
         notch.grab()
-        assert set(notch._button_rects) == {"previous", "play_pause", "next"}
-        assert set(notch._composer_buttons) == {"mic", "send"}
-        notch._press_media("next")
+        assert {"weather", "clock", "briefing", "tasks", "liked_big", "composer", "mic", "send"} <= set(notch._hot)
+        notch._track = "Matuê - Máquina do Tempo"
+        notch.snap()
+        notch.grab()
+        assert {"previous", "play_pause", "next", "cover"} <= set(notch._hot)
+        notch._act("next")
     finally:
         set_pc_backend(None)
     assert fake.keys == ["next"]
 
 
-def test_music_widens_the_collapsed_bar_only():
-    from desktop_app.notch import notch_size
-
-    assert notch_size(0.0, music=1.0)[0] > notch_size(0.0)[0]
-    assert notch_size(1.0, music=1.0) == notch_size(1.0)
-
-
 def test_equaliser_moves_and_stays_in_range():
-    from desktop_app.notch import equaliser_levels
+    from desktop_app.island_art import equaliser_levels
 
     a, b = equaliser_levels(1.0), equaliser_levels(1.3)
     assert a != b
     assert all(0.15 <= v <= 1.0 for v in a + b)
-
-
-def test_centre_alternates_between_clock_and_song():
-    from desktop_app.notch import centre_phase
-
-    assert centre_phase(1.0) == 0.0
-    assert centre_phase(8.0) == 1.0
-    assert 0.0 < centre_phase(5.75) < 1.0
-
-
-def test_playing_song_widens_the_island(qapp):
-    from desktop_app.notch import NotchWindow
-
-    notch = NotchWindow()
-    notch.snap()
-    quiet = notch.shape_size()[0]
-    notch._on_pc_polled("Matuê - Máquina do Tempo", False)
-    notch.snap()
-    notch.grab()
-    assert notch.shape_size()[0] > quiet
-    notch._on_pc_polled(None, False)
-    notch.snap()
-    assert notch.shape_size()[0] == quiet
 
 
 def test_spring_overshoots_then_settles():
@@ -142,14 +93,6 @@ def test_spring_overshoots_then_settles():
         peak = max(peak, spring.value)
     assert peak > 100.0          # a little bounce
     assert spring.settled()
-
-
-def test_typing_reveals_text_over_time():
-    from desktop_app.notch import reading_seconds, typed_text
-
-    assert typed_text("olá mundo", 0.0) == ""
-    assert typed_text("olá mundo", 10.0) == "olá mundo"
-    assert 5.0 <= reading_seconds("oi") <= reading_seconds("palavra " * 40) <= 14.0
 
 
 def test_typed_question_goes_to_jarvis_and_waits_for_the_answer(qapp):
@@ -193,27 +136,213 @@ def test_escape_closes_the_composer(qapp):
     assert not notch._composing()
 
 
-def test_cover_colour_tints_the_glow(qapp):
+def click(notch, name):
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QMouseEvent
+
+    centre = notch._hot[name].center()
+    notch.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, centre, centre, Qt.MouseButton.LeftButton,
+                                      Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+
+
+@pytest.fixture
+def island(qapp):
+    from desktop_app.notch import NotchWindow
+
+    notch = NotchWindow()
+    notch.asked, notch.pages = [], []
+    notch.submit_fn = notch.asked.append
+    notch.open_panel_fn = notch.pages.append
+    return notch
+
+
+@pytest.fixture
+def cover():
     from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
     from PyQt6.QtGui import QColor, QImage
-    from desktop_app.notch import MusicInfo, NotchWindow
 
-    image = QImage(8, 8, QImage.Format.Format_RGB32)
+    image = QImage(80, 80, QImage.Format.Format_RGB32)
     image.fill(QColor("#e11d48"))
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     image.save(buffer, "PNG")
+    return bytes(data)
 
-    notch = NotchWindow()
-    notch.set_music(MusicInfo("Into It", "Chase Atlantic", 1000, 200000, True, "http://art/1"), bytes(data))
+
+def test_reading_time_grows_with_the_answer_within_limits():
+    from desktop_app.notch import reading_seconds
+
+    assert 5.0 <= reading_seconds("oi") <= reading_seconds("palavra " * 40) <= 14.0
+
+
+def test_music_leaves_the_island_as_a_second_drop(island):
+    island.snap()
+    assert island._rects()[1] is None
+    island._on_pc_polled("Matuê - Máquina do Tempo", False)
+    island.snap()
+    island.grab()
+    main, drop = island._rects()
+    assert drop is not None and drop.left() > main.right()
+    wide = drop.width()                      # a new song says its name
+    island._announce_until = 0.0
+    island.snap()
+    assert island._rects()[1].width() < wide
+    middle = (main.left() + drop.right()) / 2
+    assert middle == pytest.approx(island.width() / 2, abs=2)
+    island._on_pc_polled(None, False)
+    island.snap()
+    assert island._rects()[1] is None
+
+
+def test_same_song_is_announced_once(island):
+    island._on_pc_polled("A - B", False)
+    first = island._announce_until
+    assert first > 0
+    island._on_pc_polled("A - B", False)
+    assert island._announce_until == first
+
+
+def test_the_neck_exists_only_while_the_drops_part():
+    from PyQt6.QtCore import QRectF
+    from desktop_app.island_art import liquid_neck
+    from desktop_app.notch import DROP_GAP
+
+    left = QRectF(0, 0, 100, 40)
+    assert liquid_neck(left, QRectF(103, 0, 70, 40)) is not None
+    assert liquid_neck(left, QRectF(100 + DROP_GAP, 0, 70, 40)) is None
+
+
+def test_cover_colours_light_the_island(island, cover):
+    from desktop_app.notch import MusicInfo
+
+    violet = island._palette()[0].hue()
+    island.set_music(MusicInfo("Into It", "Chase Atlantic", 1000, 200000, True, "http://art/1"), cover)
+    island.snap()
+    island.grab()
+    assert island._palette()[0].hue() != violet
+    assert island._palette()[0].hue() in range(330, 360)
+    assert island.music_snapshot()[1] is not None
+
+
+def test_a_paused_song_stays_in_the_player_but_not_beside_the_clock(island, cover):
+    from desktop_app.notch import MusicInfo
+
+    island.set_music(MusicInfo("Into It", "Chase Atlantic", 1000, 200000, False, "http://art/1"), cover)
+    island.snap()
+    assert island._rects()[1] is None
+    island._hovered = True
+    island.snap()
+    island.grab()
+    assert "play_pause" in island._hot
+
+
+def test_shortcuts_do_what_they_say(island):
+    island._hovered = True
+    island.snap()
+    island.grab()
+    click(island, "tasks")
+    assert island.pages == ["tasks"] and island._mode() != "panel"
+    island._hover_blocked, island._hovered = False, True
+    island.snap()
+    island.grab()
+    click(island, "liked")
+    assert island.asked == ["toca minhas músicas curtidas"] and island._mode() == "reply"
+
+
+def test_reminder_shortcut_leaves_a_sentence_to_finish(island):
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QFocusEvent
+
+    island._act("remind")
+    assert island.input.text() == "me lembra de " and island._mode() == "panel"
+    island.eventFilter(island.input, QFocusEvent(QEvent.Type.FocusOut))
+    assert island.input.text() == "" and not island._composing()
+
+
+def test_reminder_can_be_done_or_come_back_later(qapp, tmp_path):
+    from jarvis.utils.reminders import ReminderStore
+    from desktop_app.notch import SNOOZE_MINUTES, NotchWindow, ReminderWatcher
+
+    path = tmp_path / "r.json"
+    notch = NotchWindow(reminder_watcher=ReminderWatcher(path_provider=lambda: path))
+    notch.show_alert("reunião")
     notch.snap()
-    glow = notch._glow_colour()
-    assert glow.hue() in range(330, 360) or glow.hue() < 10
+    notch.grab()
+    assert set(notch._hot) == {"done", "snooze"}
+    click(notch, "snooze")
+    assert not notch._alert_active()
+    again = ReminderStore(path).pending()
+    assert [r.text for r in again] == ["reunião"]
+    assert 0 < (again[0].due_dt - datetime.now()).total_seconds() <= SNOOZE_MINUTES * 60
+    notch.show_alert("outra")
+    notch.snap()
+    notch.grab()
+    click(notch, "done")
+    assert not notch._alert_active() and len(ReminderStore(path).pending()) == 1
 
 
-def test_song_title_drops_the_artist():
-    from desktop_app.notch import song_title
+def test_mouse_opens_after_a_moment_and_leaving_closes(island):
+    from PyQt6.QtCore import QPointF
 
-    assert song_title("Matuê - Máquina do Tempo") == "Máquina do Tempo"
-    assert song_title("Sem separador") == "Sem separador"
+    island.snap()
+    main, _ = island._rects()
+    island._track_mouse(QPointF(main.center().x(), 1))     # the air above counts
+    assert island._near and island._mode() == "bar" and island._intent_timer.isActive()
+    island._open_on_hover()
+    assert island._mode() == "panel"
+    island._track_mouse(QPointF(5, 90))
+    assert island._collapse_timer.isActive()
+    island._on_leave_settled()
+    assert island._mode() == "bar"
+
+
+def test_clicks_beside_the_island_are_ignored(island):
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+
+    island.snap()
+    spot = QPointF(6, 60)
+    island.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, spot, spot, Qt.MouseButton.LeftButton,
+                                       Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    assert island.pages == []
+
+
+def test_long_answers_are_cut_with_an_ellipsis(qapp):
+    from desktop_app.island_art import lay_out, sans
+
+    lines = lay_out("palavra " * 200, sans(16), 300, 5)
+    assert len(lines) == 5 and lines[-1][-1][0].endswith("…")
+    assert lay_out("oi, tudo bem?", sans(16), 300, 5) == [lay_out("oi, tudo bem?", sans(16), 300, 5)[0]]
+
+
+@pytest.mark.parametrize("state", ["LISTENING", "SPEAKING", "THINKING", "DICTATING", "DICTATION_PROCESSING", "ASLEEP"])
+@pytest.mark.parametrize("scene", ["clear", "cloudy", "fog", "rain", "storm", "snow"])
+def test_every_state_and_sky_paints(island, monkeypatch, state, scene):
+    from jarvis.activity import JarvisState
+
+    monkeypatch.setattr(type(island._state_manager), "state", getattr(JarvisState, state), raising=False)
+    island._weather = {"temp": 21.4, "min": 15, "max": 27, "city": "Ourinhos", "scene": scene, "is_day": scene != "snow"}
+    island.snap()
+    island.grab()
+    island._hovered = True
+    for _ in range(5):
+        island.advance(0.05)
+        island.grab()
+    island.snap()
+    assert not island.grab().isNull()
+
+
+def test_rests_at_a_calm_frame_rate(island):
+    island.snap()
+    assert not island._moving()
+    island._hovered = True
+    assert island._moving()
+
+
+def test_island_fonts_ship_with_the_app(qapp):
+    from PyQt6.QtGui import QFontInfo
+    from desktop_app.island_art import sans, tight
+
+    assert QFontInfo(sans(15)).family().startswith("DXS")
+    assert QFontInfo(tight(40)).family().startswith("DXS")
