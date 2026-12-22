@@ -598,7 +598,7 @@ class NotchWindow(QWidget):
     def _palette(self, music: bool = False) -> List[QColor]:
         if (music or self._music_info()) and self._colours:
             return self._colours
-        return [self.accent, art.shift_hue(self.accent, 48, 1.05), art.shift_hue(self.accent, -52, 1.05)]
+        return art.companions(self.accent)
 
     def _bar_width(self) -> float:
         width = 14 + 24 + 10 + art.clock_width(sans(17, Weight.Bold)) + 16

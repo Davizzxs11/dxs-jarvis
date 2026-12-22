@@ -71,7 +71,7 @@ class TestPanel:
             panel.show_page(key)
             qapp.processEvents()
             assert panel.stack.currentWidget() is panel.pages[key]
-            assert panel.sidebar.current == key
+            assert panel.dock.current == key
         panel.wait_for_jobs()
 
     def test_typed_message_goes_to_jarvis_and_reply_comes_back(self, panel, tmp_path):
@@ -101,7 +101,7 @@ class TestPanel:
         page.input.setText("comprar pasta térmica")
         page._add()
         assert [t.text for t in panel.task_store.pending()] == ["comprar pasta térmica"]
-        assert panel.sidebar.badges["tasks"] == 1
+        assert panel.dock.badges["tasks"] == 1
 
     def test_reminders_page_understands_plain_times(self, panel):
         panel.open_panel("reminders")
@@ -130,7 +130,7 @@ class TestPanel:
 
     def test_accent_change_reaches_the_widgets(self, panel):
         panel.set_accent("#22c55e")
-        assert panel.sidebar.accent.name() == "#22c55e"
+        assert panel.dock.accent.name() == "#22c55e"
         assert panel.pages["home"].composer.accent.name() == "#22c55e"
 
     def test_toggle_closes_an_open_panel(self, panel):
@@ -138,6 +138,160 @@ class TestPanel:
         assert panel.isVisible()
         panel.toggle()
         assert panel._closing
+
+
+def settle(panel, qapp, seconds=1.0):
+    """Let the opening animation finish."""
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and (panel._opened < 1.0 or panel.content.isHidden()):
+        qapp.processEvents()
+        time.sleep(0.005)
+
+
+class TestLook:
+    def test_it_grows_out_of_the_island_and_goes_back(self, panel, qapp):
+        import time
+
+        panel.open_panel("tasks")
+        assert panel.content.isHidden() and panel._opened < 0.5
+        settle(panel, qapp)
+        assert panel._opened == pytest.approx(1.0) and not panel.content.isHidden()
+        shown = []
+        panel.visibility_changed.connect(shown.append)
+        panel.close_panel()
+        assert panel.content.isHidden()
+        end = time.monotonic() + 1.0
+        while panel.isVisible() and time.monotonic() < end:
+            qapp.processEvents()
+        assert not panel.isVisible() and shown == [False]
+
+    def test_reopening_while_it_closes_brings_the_page_back(self, panel, qapp):
+        panel.open_panel("home")
+        settle(panel, qapp)
+        panel.close_panel()
+        panel.open_panel("home")
+        settle(panel, qapp)
+        assert panel.isVisible() and not panel._closing and not panel.content.isHidden()
+
+    def test_the_dock_opens_the_page_under_the_mouse(self, panel, qapp):
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+
+        panel.open_panel("home")
+        settle(panel, qapp)
+        dock = panel.dock
+        for key in PAGE_KEYS:
+            spot = QPoint(int(dock._tray().left() + dock._centre(key)), dock.height() // 2)
+            QTest.mouseClick(dock, Qt.MouseButton.LeftButton, pos=spot)
+            assert panel.current_key == key
+
+    def test_header_tools_never_reach_the_window_buttons(self, panel, qapp):
+        panel.open_panel("chat")
+        panel.log_exchange("oi", "olá")
+        settle(panel, qapp)
+        panel.hooks.state = lambda: ("Processando o que você falou", "#22c55e")
+        panel._refresh_status()
+        qapp.processEvents()
+        clear = panel.pages["chat"].clear_button
+        right = clear.mapTo(panel.content, clear.rect().topRight()).x()
+        assert right < panel.status.x() < panel.pin_button.x() < panel.close_button.x()
+
+    @pytest.mark.parametrize("scene", ["clear", "rain", "storm", "snow", "fog", "cloudy", None])
+    def test_every_page_paints_with_and_without_data(self, panel, qapp, scene):
+        import time
+        from PyQt6.QtGui import QColor, QPixmap
+        from desktop_app.notch import MusicInfo
+
+        cover = QPixmap(40, 40)
+        cover.fill(QColor("#e11d48"))
+        song = MusicInfo("Uma música com um nome bem comprido mesmo " * 3, "Artista", 1000, 200000, True,
+                         fetched_at=time.monotonic())
+        if scene is not None:
+            panel.hooks.weather = lambda: {"temp": 20, "min": 10, "max": 30, "scene": scene, "is_day": scene != "snow",
+                                           "city": "Ourinhos"}
+            panel.hooks.music = lambda: (song, cover, QColor("#e11d48"))
+            panel.task_store.add("uma tarefa " * 20)
+            panel.reminder_store.add("um lembrete " * 20, datetime.now() + timedelta(minutes=3))
+            panel.clip_store.add("semespaco" * 60)
+            panel.log_exchange("pergunta " * 30, "resposta " * 90)
+        panel.open_panel("home")
+        settle(panel, qapp)
+        for key in PAGE_KEYS:
+            panel.show_page(key)
+            qapp.processEvents()
+            assert not panel.grab().isNull()
+        panel.wait_for_jobs()
+
+    def test_widgets_rest_when_there_is_nothing_to_move(self, panel, qapp):
+        page = panel.pages["pc"]
+        gauge = page.gauges["cpu"]
+        gauge.resize(230, 232)
+        gauge.set_value(40)
+        assert gauge.live
+        for _ in range(80):
+            gauge.grab()
+        assert not gauge.live and gauge._value == pytest.approx(40, abs=0.3)
+
+
+class TestHomePage:
+    def test_a_task_can_be_ticked_without_leaving(self, panel, qapp):
+        import time
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from desktop_app.dxs_panel import TaskRow
+
+        panel.task_store.add("lavar o carro")
+        panel.open_panel("home")
+        settle(panel, qapp)
+        row = panel.pages["home"].today.findChildren(TaskRow)[0]
+        QTest.mouseClick(row, Qt.MouseButton.LeftButton)
+        end = time.monotonic() + 1.5
+        while panel.task_store.pending() and time.monotonic() < end:
+            qapp.processEvents()
+        assert panel.task_store.pending() == []
+        assert panel.current_key == "home" and panel.dock.badges["tasks"] == 0
+
+    def test_clicking_the_composer_types_and_the_card_opens_the_conversation(self, panel, qapp):
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+
+        panel.open_panel("home")
+        settle(panel, qapp)
+        home = panel.pages["home"]
+        QTest.mouseClick(home.composer, Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+        assert panel.current_key == "home"
+        QTest.mouseClick(home.jarvis, Qt.MouseButton.LeftButton, pos=QPoint(80, 60))
+        assert panel.current_key == "chat"
+
+    def test_shows_the_last_exchange(self, panel):
+        panel.open_panel("home")
+        panel.log_exchange("que horas são", "São dez horas.")
+        card = panel.pages["home"].jarvis
+        assert (card.heard, card.reply) == ("que horas são", "São dez horas.")
+
+    def test_the_sky_opens_the_briefing(self, panel, qapp):
+        started = []
+        panel.hooks.briefing = lambda: started.append(True)
+        panel.pages["home"].sky.clicked.emit()
+        assert started == [True]
+
+
+class TestOtherPages:
+    def test_reminder_shortcuts_are_times_it_understands(self):
+        from jarvis.utils.dxs_stores import parse_when_text
+        from desktop_app.dxs_panel import RemindersPage
+
+        now = datetime(2026, 12, 22, 11, 0)
+        assert all(parse_when_text(now, text) > now for text in RemindersPage.WHEN)
+
+    def test_copied_texts_are_told_apart(self):
+        from desktop_app.dxs_panel import clip_kind
+
+        assert clip_kind("https://github.com/Davizzxs11")[0] == "Link"
+        assert clip_kind('Sub MarcaA()\n  Range("A1").Value = 1')[0] == "Código"
+        assert clip_kind("Bom dia pessoal, segue o relatório")[0] == "Texto"
 
 
 class TestIslandOpensPanel:

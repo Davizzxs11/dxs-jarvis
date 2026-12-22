@@ -81,6 +81,11 @@ def shift_hue(colour: QColor, degrees: int, light: float = 1.0) -> QColor:
     return QColor.fromHsv((max(h, 0) + degrees) % 360, s, min(255, int(v * light)))
 
 
+def companions(colour: QColor) -> List[QColor]:
+    """``colour`` and the two hues that move with it inside the glass."""
+    return [colour, shift_hue(colour, 48, 1.05), shift_hue(colour, -52, 1.05)]
+
+
 def ease_out(k: float) -> float:
     k = max(0.0, min(1.0, k))
     return 1 - (1 - k) ** 4
@@ -105,6 +110,15 @@ def squircle(rect: QRectF, radius: float) -> QPainterPath:
     path.lineTo(x, y + reach)
     path.cubicTo(x, y + c, x + c, y, x + reach, y)
     path.closeSubpath()
+    return path
+
+
+def smooth_line(points: Sequence[QPointF]) -> QPainterPath:
+    """A soft curve through the points, left to right."""
+    path = QPainterPath(points[0])
+    for a, b in zip(points, points[1:]):
+        middle = (a.x() + b.x()) / 2
+        path.cubicTo(middle, a.y(), middle, b.y(), b.x(), b.y())
     return path
 
 

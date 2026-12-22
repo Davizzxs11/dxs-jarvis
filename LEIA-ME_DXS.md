@@ -42,21 +42,21 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 
 ## Painel DXS
 
-**Clique na ilha** para abrir o painel (clique de novo, aperte Esc ou clique fora para fechar; o 📌 deixa ele fixo). No menu da esquerda:
+**Clique na ilha** para abrir o painel (clique de novo, aperte Esc ou clique fora para fechar; o 📌 deixa ele fixo). Ele nasce da própria ilha, e embaixo fica o menu com os ícones de cada tela:
 
-- **Início**: saudação, caixa para escrever ou falar, últimas mensagens, música tocando e resumo de lembretes, tarefas e PC.
+- **Início**: a esfera do Jarvis com a última resposta e a caixa para escrever ou falar, o relógio com o céu do clima (clique para ver o Meu dia), a música, o que tem pra hoje (dá para marcar as tarefas ali mesmo) e o PC.
 - **Conversa**: o chat completo, junto com o que você falou por voz.
 - **Memória**: o mapa do que o Jarvis lembra de você. Clique num ponto para ver os detalhes.
 - **Tarefas** e **Lembretes**: crie, marque e apague. Pela voz também: "Jarvis, adiciona a tarefa…", "me lembra de… em 20 minutos".
 - **Música**: player grande, volume do Spotify e pedidos.
-- **Copiados**: tudo que você copiou com Ctrl+C; clique para copiar de novo. Fica só no seu PC e dá para desligar no botão "Guardar".
+- **Copiados**: tudo que você copiou com Ctrl+C; clique para copiar de novo. Fica só no seu PC e dá para desligar no botão "Guardar o que eu copio".
 - **Meu PC**: processador, memória, placa de vídeo e disco ao vivo, os programas mais pesados e limpeza rápida.
 - **Cérebro**: qual IA está em uso, a chave, os modelos e um teste direto.
 - **Configurações**: seu nome, a cor do Jarvis e outros ajustes.
 
 ## Bom dia, Jarvis
 
-Clique em **Meu dia** ou no clima, na ilha (ou em **☀ Bom dia, Jarvis** no painel ou no menu). Funciona a qualquer hora. A tela inteira vira um palco: os pontos se juntam numa esfera que se mexe com a voz do Jarvis, e cada assunto ganha um cartão próprio.
+Clique em **Meu dia** ou no clima, na ilha (ou no céu do Início do painel, ou em **☀ Bom dia, Jarvis** no menu). Funciona a qualquer hora. A tela inteira vira um palco: os pontos se juntam numa esfera que se mexe com a voz do Jarvis, e cada assunto ganha um cartão próprio.
 
 - **Clima** com céu animado, próximas horas e a semana
 - **Lembretes e tarefas** numa linha do tempo

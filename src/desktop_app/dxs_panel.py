@@ -1,10 +1,11 @@
-"""DXS panel: the big window that drops from the island.
+"""DXS panel: the big window that opens out of the island.
 
-Clicking the island opens it under the top of the screen. A navigation rail
-on the left switches between pages: Início, Conversa, Memória, Tarefas,
-Lembretes, Música, Copiados, Meu PC, Cérebro and Configurações. Everything
-the panel does goes through ``PanelHooks`` (set by the tray app), so the
-panel itself never talks to the daemon, Spotify or Windows directly.
+Clicking the island makes it grow into this pane of dark glass. A dock at the
+bottom switches between pages: Início, Conversa, Memória, Tarefas, Lembretes,
+Música, Copiados, Meu PC, Cérebro and Configurações, and each one lights the
+glass with its own colours. Everything the panel does goes through
+``PanelHooks`` (set by the tray app), so the panel itself never talks to the
+daemon, Spotify or Windows directly.
 
 Data lives in local JSON files next to the Jarvis database (see
 ``jarvis.utils.dxs_stores``); the memory map reads the graph memory database
@@ -19,65 +20,68 @@ import random
 import time as _time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import (
-    QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer,
-    QVariantAnimation, pyqtSignal,
+    QEasingCurve, QPoint, QPointF, QRectF, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QColor, QFont, QFontMetrics, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
-    QPen, QPixmap, QRadialGradient,
+    QColor, QFontMetrics, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+    QRadialGradient,
 )
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QMessageBox, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from jarvis.debug import debug_log
+from jarvis.utils.briefing import date_spoken
 from jarvis.utils.dxs_stores import (
     ClipboardHistory, ConversationLog, TaskStore, clipboard_path, conversation_path,
     format_bytes, format_uptime, parse_when_text, tasks_path, time_ago,
 )
 from jarvis.utils.reminders import ReminderStore, reminders_path
 
+from desktop_app import island_art as art
 from desktop_app.dxs_ui import (
-    ACCENT_CHOICES, AMBER, CARD, CARD_HI, GREEN, LINE, MUTED, RED, TEXT, TEXT2,
-    Avatar, Card, IconButton, MiniBar, RingGauge, Sidebar, Toggle, TypingDots,
-    fade_in, font, muted_label, paint_icon, panel_stylesheet, qcolor, section_label,
+    ACCENT_CHOICES, AMBER, CENTRE, DARK, GREEN, MUTED, RED, RIGHT, TEXT, TEXT2,
+    ActionRow, Card, Dock, EmptyState, IconButton, Living, Row, StatusPill, Toggle, TypingDots,
+    app_tile, arrive, card_title, muted_label, paint_icon, panel_stylesheet, qcolor, ring, start_painting, write,
 )
+from desktop_app.island_art import Weight, alpha, sans, tight
 
-SHADOW = 22
-PANEL_W = 1000
-PANEL_H = 640
+SHADOW = 34
+PANEL_W = 1040
+PANEL_H = 700
 TOP_GAP = 58  # below the collapsed island
+GAP = 14
 
+# key, label, icon and the two colours of its tile (empty: follow the accent)
 NAV_ITEMS = (
-    ("home", "Início", "home"),
-    ("chat", "Conversa", "chat"),
-    ("memory", "Memória", "memory"),
-    ("tasks", "Tarefas", "tasks"),
-    ("reminders", "Lembretes", "bell"),
-    ("music", "Música", "music"),
-    ("clipboard", "Copiados", "copy"),
-    ("pc", "Meu PC", "pc"),
+    ("home", "Início", "home", "", ""),
+    ("chat", "Conversa", "chat", "#38d0f5", "#1583e0"),
+    ("memory", "Memória", "memory", "#ff7ac6", "#b836d6"),
+    ("tasks", "Tarefas", "tasks", "#4aa8ff", "#3565f0"),
+    ("reminders", "Lembretes", "bell", "#2dd4a0", "#0f9b8e"),
+    ("music", "Música", "music", "#ff5c8a", "#d93a9b"),
+    ("clipboard", "Copiados", "copy", "#ffb224", "#ff7a3d"),
+    ("pc", "Meu PC", "pc", "#8be36b", "#1f9d5a"),
+    ("brain", "Cérebro", "brain", "#c9a2ff", "#7c4df0"),
+    ("settings", "Configurações", "settings", "#a3abc2", "#535b75"),
 )
-NAV_BOTTOM = (
-    ("brain", "Cérebro", "brain"),
-    ("settings", "Configurações", "settings"),
-)
-PAGE_KEYS = tuple(k for k, _, _ in NAV_ITEMS + NAV_BOTTOM)
+PAGE_KEYS = tuple(item[0] for item in NAV_ITEMS)
+COLOURS = {key: (first, second) for key, _, _, first, second in NAV_ITEMS}
 
 SUGGESTIONS = (
-    "Que horas são em Tóquio?",
-    "Toca minhas músicas curtidas",
-    "Me lembra de beber água em 30 min",
-    "Adiciona a tarefa revisar o relatório",
+    ("clock", "Que horas são em Tóquio?"),
+    ("music", "Toca minhas músicas curtidas"),
+    ("bell", "Me lembra de beber água em 30 min"),
+    ("tasks", "Adiciona a tarefa revisar o relatório"),
 )
 
 
 # ── pure helpers ────────────────────────────────────────────────────────
+
 def greeting_for(now: datetime, name: str) -> str:
     hour = now.hour
     if 5 <= hour < 12:
@@ -267,102 +271,104 @@ def _button(text: str, accent: bool = False, chip: bool = False, checkable: bool
     return btn
 
 
-class IconBadge(QWidget):
-    def __init__(self, icon: str, accent: str, size: int = 34, parent=None):
-        super().__init__(parent)
-        self.icon = icon
-        self.accent = QColor(accent)
-        self.setFixedSize(size, size)
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        grad = QLinearGradient(r.topLeft(), r.bottomRight())
-        grad.setColorAt(0, qcolor(self.accent.name(), 90))
-        grad.setColorAt(1, qcolor(self.accent.name(), 30))
-        p.setPen(QPen(qcolor(self.accent.lighter(140).name(), 80), 1))
-        p.setBrush(grad)
-        p.drawRoundedRect(r, 10, 10)
-        side = r.width() * 0.52
-        paint_icon(p, self.icon, QRectF(r.center().x() - side / 2, r.center().y() - side / 2, side, side),
-                   self.accent.lighter(175))
-        p.end()
-
-
-def page_header(title: str, subtitle: str, *right: QWidget) -> QHBoxLayout:
-    row = QHBoxLayout()
-    row.setContentsMargins(0, 0, 0, 0)
-    col = QVBoxLayout()
-    col.setSpacing(2)
-    t = QLabel(title)
-    t.setObjectName("pageTitle")
-    s = QLabel(subtitle)
-    s.setObjectName("pageSubtitle")
-    s.setWordWrap(True)
-    col.addWidget(t)
-    col.addWidget(s)
-    row.addLayout(col, 1)
-    for w in right:
-        row.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
-    return row
-
-
-def make_bubble(role: str, text: str, accent: QColor, max_width: int, small: bool = False) -> QWidget:
-    row = QWidget()
-    h = QHBoxLayout(row)
-    h.setContentsMargins(0, 0, 0, 0)
-    h.setSpacing(8)
-    label = QLabel(text)
-    label.setWordWrap(True)
-    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    size = 11 if small else 13
-    pad = "6px 10px" if small else "9px 14px"
-    fm = QFontMetrics(font(size * 0.75 + 0.5))
-    longest = max((fm.horizontalAdvance(line) for line in text.splitlines() or [text]), default=40)
-    label.setFixedWidth(int(min(max_width, longest + (24 if small else 34))))
-    if role == "user":
-        top, bottom = accent.lighter(125).name(), accent.darker(110).name()
-        label.setStyleSheet(
-            f"QLabel {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {top}, stop:1 {bottom});"
-            f" color: white; border-radius: 14px; border-bottom-right-radius: 4px;"
-            f" padding: {pad}; font-size: {size}px; }}")
-        h.addStretch(1)
-        h.addWidget(label)
-    else:
-        label.setStyleSheet(
-            f"QLabel {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {LINE};"
-            f" border-radius: 14px; border-bottom-left-radius: 4px; padding: {pad}; font-size: {size}px; }}")
-        if not small:
-            orb = Avatar(accent.name(), 26)
-            h.addWidget(orb, 0, Qt.AlignmentFlag.AlignBottom)
-        h.addWidget(label)
-        h.addStretch(1)
-    row.setProperty("role", role)
-    return row
+def _scroller(spacing: int = 8) -> Tuple[QScrollArea, QVBoxLayout]:
+    """A frameless scroll area and the column inside it."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    holder = QWidget()
+    column = QVBoxLayout(holder)
+    column.setContentsMargins(0, 0, 10, 0)
+    column.setSpacing(spacing)
+    area.setWidget(holder)
+    return area, column
 
 
 # ── shared widgets ──────────────────────────────────────────────────────
+class Tile(QWidget):
+    """A coloured app tile on its own."""
+
+    def __init__(self, icon: str, colours: Tuple[str, str], size: int = 36, parent=None):
+        super().__init__(parent)
+        self.icon, self.colours = icon, colours
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, event) -> None:
+        p = start_painting(self)
+        app_tile(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), self.icon, *self.colours)
+        p.end()
+
+
+class Bubble(QWidget):
+    """One message. Yours in colour on the right, Jarvis's in glass on the left."""
+
+    def __init__(self, role: str, text: str, accent: QColor, max_width: int, parent=None):
+        super().__init__(parent)
+        self.role = role
+        self.accent = QColor(accent)
+        self.label = QLabel(text)
+        self.label.setWordWrap(True)
+        self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.label.setStyleSheet("font-size: 15px;")
+        longest = max((art.text_width(line, sans(15)) for line in text.splitlines()), default=30.0)
+        self.label.setFixedWidth(int(min(max_width, longest + 6)))
+        column = QVBoxLayout(self)
+        column.setContentsMargins(17, 11, 17, 12)
+        column.addWidget(self.label)
+
+    def paintEvent(self, event) -> None:
+        p = start_painting(self)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        shape, corner = QPainterPath(), QPainterPath()
+        shape.addRoundedRect(r, 20, 20)
+        corner.addRoundedRect(QRectF(r.right() - 20 if self.role == "user" else r.left(), r.bottom() - 20, 20, 20), 6, 6)
+        shape = shape.united(corner)  # the corner next to who said it
+        if self.role == "user":
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, self.accent.lighter(112))
+            g.setColorAt(1, art.shift_hue(self.accent, 30).darker(112))
+            p.fillPath(shape, g)
+        else:
+            p.fillPath(shape, alpha("#ffffff", 0.1))
+            art.glass_edge(p, shape, r, 0.7)
+        p.end()
+
+
+def bubble_row(role: str, text: str, accent: QColor, max_width: int = 520) -> QWidget:
+    row = QWidget()
+    line = QHBoxLayout(row)
+    line.setContentsMargins(0, 0, 0, 0)
+    bubble = Bubble(role, text, accent, max_width)
+    if role == "user":
+        line.addStretch(1)
+    line.addWidget(bubble)
+    if role != "user":
+        line.addStretch(1)
+    return row
+
+
 class ComposerBar(Card):
+    """Where you type to Jarvis. A light runs around it while he thinks."""
+
     submitted = pyqtSignal(str)
     listen = pyqtSignal()
 
-    def __init__(self, accent: str, placeholder: str = "Escreva ou fale com o Jarvis…", parent=None):
-        super().__init__(accent, glow=True, parent=parent)
-        self.setFixedHeight(56)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(12, 8, 9, 8)
-        row.setSpacing(8)
-        self.orb = Avatar(accent, 30)
+    def __init__(self, accent: str, placeholder: str = "Pergunte ao Jarvis…", parent=None):
+        super().__init__(accent, live=True, parent=parent)
+        self.busy = False
+        self.setFixedHeight(54)
         self.input = QLineEdit()
         self.input.setProperty("flat", True)
         self.input.setPlaceholderText(placeholder)
         self.input.returnPressed.connect(self._send)
-        self.mic = IconButton("mic", "Falar agora", 38, accent)
+        self.mic = IconButton("mic", "Falar agora", 40, accent)
         self.mic.clicked.connect(self.listen.emit)
-        self.send = IconButton("send", "Enviar", 38, accent, filled=True)
+        self.send = IconButton("send", "Enviar", 40, accent, look="accent")
         self.send.clicked.connect(self._send)
-        row.addWidget(self.orb)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(52, 7, 8, 7)
+        row.setSpacing(6)
         row.addWidget(self.input, 1)
         row.addWidget(self.mic)
         row.addWidget(self.send)
@@ -374,161 +380,63 @@ class ComposerBar(Card):
             self.submitted.emit(text)
 
     def set_busy(self, busy: bool) -> None:
-        self.orb.busy = busy
+        self.busy = busy
 
-
-class CoverArt(QWidget):
-    """Album cover with a glow in its own colour; a spinning record without one."""
-
-    def __init__(self, size: int, accent: str, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(size, size)
-        self.accent = QColor(accent)
-        self.pixmap: Optional[QPixmap] = None
-        self.colour = QColor(accent)
-        self.playing = False
-        self._angle = 0.0
-        self._timer = QTimer(self)
-        self._timer.setInterval(33)
-        self._timer.timeout.connect(self._spin)
-
-    def set_cover(self, pixmap: Optional[QPixmap], colour: QColor, playing: bool) -> None:
-        self.pixmap = pixmap
-        self.colour = QColor(colour) if colour is not None else QColor(self.accent)
-        self.playing = playing
-        if playing and pixmap is None and self.isVisible():
-            self._timer.start()
-        else:
-            self._timer.stop()
-        self.update()
-
-    def showEvent(self, event) -> None:
-        if self.playing and self.pixmap is None:
-            self._timer.start()
-        super().showEvent(event)
-
-    def hideEvent(self, event) -> None:
-        self._timer.stop()
-        super().hideEvent(event)
-
-    def _spin(self) -> None:
-        self._angle = (self._angle + 2.2) % 360
-        self.update()
+    def mouseReleaseEvent(self, event) -> None:
+        self.input.setFocus()
+        event.accept()  # typing is not a click on the card behind
 
     def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        r = QRectF(self.rect())
-        inner = r.adjusted(6, 6, -6, -6)
-        glow = QRadialGradient(r.center(), r.width() * 0.62)
-        glow.setColorAt(0.55, qcolor(self.colour.name(), 120 if self.playing else 60))
-        glow.setColorAt(1, qcolor(self.colour.name(), 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(glow)
-        p.drawEllipse(r.center(), r.width() / 2, r.height() / 2)
-        radius = inner.width() * 0.16
-        path = QPainterPath()
-        path.addRoundedRect(inner, radius, radius)
-        if self.pixmap is not None and not self.pixmap.isNull():
-            p.setClipPath(path)
-            p.drawPixmap(inner.toRect(), self.pixmap)
-            p.setClipping(False)
-            p.setPen(QPen(qcolor("white", 40), 1))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
-        else:
-            p.fillPath(path, QColor(CARD_HI))
-            c = inner.center()
-            rad = inner.width() * 0.4
-            p.save()
-            p.translate(c)
-            p.rotate(self._angle)
-            disc = QRadialGradient(QPointF(0, 0), rad)
-            disc.setColorAt(0, QColor("#1a1a1f"))
-            disc.setColorAt(0.9, QColor("#0d0d10"))
-            disc.setColorAt(1, QColor("#2a2a33"))
-            p.setBrush(disc)
-            p.drawEllipse(QPointF(0, 0), rad, rad)
-            p.setPen(QPen(qcolor("white", 18), 1))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            for k in (0.55, 0.7, 0.85):
-                p.drawEllipse(QPointF(0, 0), rad * k, rad * k)
-            p.setPen(QPen(qcolor("white", 60), 1.4))
-            p.drawArc(QRectF(-rad * 0.78, -rad * 0.78, rad * 1.56, rad * 1.56), 30 * 16, 40 * 16)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(self.accent)
-            p.drawEllipse(QPointF(0, 0), rad * 0.3, rad * 0.3)
-            p.setBrush(QColor("#0d0d10"))
-            p.drawEllipse(QPointF(0, 0), rad * 0.06, rad * 0.06)
-            p.restore()
+        super().paintEvent(event)
+        p = start_painting(self)
+        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        lights = art.companions(self.accent)
+        art.orb(p, QPointF(29, r.center().y()), 12, self.t(), lights, 1.0 if self.busy else 0.1)
+        if self.busy or self.input.hasFocus():
+            art.comet(p, art.squircle(r, r.height() / 2), r.center(), lights, self.t() * (1.0 if self.busy else 0.4),
+                      1.0 if self.busy else 0.7)
         p.end()
 
 
 class MusicCard(Card):
+    """The player: the cover, its blurred light behind, a wave for the progress."""
+
     def __init__(self, panel: "DxsPanel", big: bool = False, parent=None):
-        super().__init__(panel.accent.name(), parent=parent)
-        self.panel = panel
-        self.big = big
-        self._volume_known = False
-        cover = 230 if big else 76
-        self.cover = CoverArt(cover, panel.accent.name())
-        self.title = QLabel("Nada tocando")
-        self.title.setStyleSheet(f"font-size: {20 if big else 14}px; font-weight: 700;")
-        self.artist = QLabel("Peça uma música pro Jarvis")
-        self.artist.setStyleSheet(f"color: {TEXT2}; font-size: {13 if big else 11}px;")
-        self.progress = MiniBar(panel.accent.name())
-        self.elapsed = muted_label("0:00", wrap=False)
-        self.total = muted_label("0:00", wrap=False)
-        btn = 46 if big else 34
-        self.prev = IconButton("previous", "Anterior", btn, panel.accent.name())
-        self.play = IconButton("play", "Tocar / pausar", btn + (12 if big else 6), panel.accent.name(), filled=True)
-        self.next = IconButton("next", "Próxima", btn, panel.accent.name())
-        self.prev.clicked.connect(lambda: self._media("previous"))
-        self.play.clicked.connect(lambda: self._media("play_pause"))
-        self.next.clicked.connect(lambda: self._media("next"))
-        self.vol_icon = IconButton("volume", "Volume do Spotify", 30, panel.accent.name())
-        self.volume = QSlider(Qt.Orientation.Horizontal)
+        super().__init__(panel.accent.name(), clickable=not big, live=True, radius=30 if big else 26, parent=parent)
+        self.panel, self.big = panel, big
+        self.info = None
+        self._playing = 0.0
+        self._cover: Optional[QPixmap] = None
+        self._blur: Optional[QPixmap] = None
+        self._lights = art.companions(panel.accent)
+        if not big:
+            self.clicked.connect(lambda: panel.show_page("music"))
+        size = 52 if big else 42
+        self.prev = IconButton("previous", "Anterior", size, panel.accent.name(), parent=self)
+        self.play = IconButton("play", "Tocar / pausar", size + 14, panel.accent.name(), look="light", parent=self)
+        self.next = IconButton("next", "Próxima", size, panel.accent.name(), parent=self)
+        for button, action in ((self.prev, "previous"), (self.play, "play_pause"), (self.next, "next")):
+            button.clicked.connect(lambda _c=False, a=action: self._media(a))
+        self.vol_icon = IconButton("volume", "Volume do Spotify", 32, panel.accent.name(), parent=self)
+        self.vol_icon.clicked.connect(self.load_volume)
+        self.volume = QSlider(Qt.Orientation.Horizontal, self)
         self.volume.setRange(0, 100)
-        self.volume.setFixedWidth(150 if big else 96)
         self.volume.setToolTip("Volume do Spotify")
         self.volume.sliderReleased.connect(self._volume_released)
-        self.vol_icon.clicked.connect(self.load_volume)
 
-        layout = QVBoxLayout(self)
-        if big:
-            layout.setContentsMargins(26, 24, 26, 22)
-            layout.setSpacing(10)
-            layout.addWidget(self.cover, 0, Qt.AlignmentFlag.AlignHCenter)
-            layout.addSpacing(6)
-            for w in (self.title, self.artist):
-                w.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-                layout.addWidget(w)
-            layout.addSpacing(4)
-            layout.addWidget(self.progress)
-            layout.addLayout(_hbox(self.elapsed, self.total, stretch_at=1))
-            layout.addLayout(_hbox(self.prev, self.play, self.next, spacing=18, stretch_at=0))
-            layout.itemAt(layout.count() - 1).layout().addStretch(1)
-            layout.addLayout(_hbox(self.vol_icon, self.volume, spacing=8, stretch_at=0))
-            layout.itemAt(layout.count() - 1).layout().addStretch(1)
-        else:
-            layout.setContentsMargins(16, 14, 16, 14)
-            layout.setSpacing(8)
-            layout.addWidget(section_label("Tocando agora"))
-            text = QVBoxLayout()
-            text.setSpacing(2)
-            text.addStretch(1)
-            text.addWidget(self.title)
-            text.addWidget(self.artist)
-            text.addStretch(1)
-            layout.addLayout(_hbox(self.cover, text, spacing=12))
-            layout.addWidget(self.progress)
-            layout.addLayout(_hbox(self.elapsed, self.total, stretch_at=1))
-            controls = _hbox(self.prev, self.play, self.next, spacing=8)
-            controls.addStretch(1)
-            controls.addWidget(self.vol_icon)
-            controls.addWidget(self.volume)
-            layout.addLayout(controls)
+    def resizeEvent(self, event) -> None:
+        w, h = self.width(), self.height()
+        middle = h - (58 if self.big else 45)
+        gap = 16 if self.big else 8
+        total = self.prev.width() + self.play.width() + self.next.width() + 2 * gap
+        x = (w - total) // 2 if self.big else 16
+        for button in (self.prev, self.play, self.next):
+            button.move(x, middle - button.height() // 2)
+            x += button.width() + gap
+        slider, edge = (116, 32) if self.big else (92, 20)
+        self.volume.setGeometry(w - slider - edge, middle - 12, slider, 24)
+        self.vol_icon.move(w - slider - edge - 38, middle - 16)
+        super().resizeEvent(event)
 
     def _media(self, action: str) -> None:
         self.panel.hooks.call("media", action)
@@ -537,7 +445,6 @@ class MusicCard(Card):
     def load_volume(self) -> None:
         def got(level) -> None:
             if isinstance(level, int):
-                self._volume_known = True
                 self.volume.blockSignals(True)
                 self.volume.setValue(level)
                 self.volume.blockSignals(False)
@@ -555,91 +462,89 @@ class MusicCard(Card):
         self.panel.run_job(lambda: self.panel.hooks.call("set_volume", level), lambda _r: None)
 
     def update_music(self, info, pixmap, colour) -> None:
-        playing = bool(info is not None and getattr(info, "playing", False))
-        self.cover.set_cover(pixmap, colour if info is not None else self.panel.accent, playing)
-        self.tint = QColor(colour) if info is not None and colour is not None else None
-        limit = 34 if self.big else 26
-        if info is None:
-            self.title.setText("Nada tocando")
-            self.artist.setText("Peça uma música pro Jarvis ou abra o Spotify")
-            self.progress.set_value(0)
-            self.elapsed.setText("0:00")
-            self.total.setText("0:00")
+        self.info = info
+        fresh = pixmap if info is not None and pixmap is not None and not pixmap.isNull() else None
+        if (fresh.cacheKey() if fresh else None) != (self._cover.cacheKey() if self._cover else None):
+            self._cover = fresh
+            image = fresh.toImage() if fresh else None
+            self._blur = art.blurred(image) if image else None
+            self._lights = art.cover_palette(image, self.panel.accent) if image else art.companions(self.panel.accent)
+        self.play.set_icon("pause" if info is not None and getattr(info, "playing", False) else "play")
+
+    def _paint_cover(self, p: QPainter, rect: QRectF) -> None:
+        beat = math.sin(self.t() * 6.3) * 0.008 * self._playing - 0.03 * (1 - self._playing)
+        grow = rect.width() * beat
+        rect = rect.adjusted(-grow, -grow, grow, grow)
+        shape = art.squircle(rect, rect.width() * 0.2)
+        art.glow(p, rect.center(), rect.width() * 0.95, self._lights[0], 0.16 + 0.34 * self._playing)
+        p.save()
+        p.setClipPath(shape, Qt.ClipOperation.IntersectClip)
+        if self._cover is not None:
+            p.drawPixmap(rect, self._cover, QRectF(self._cover.rect()))
         else:
-            from desktop_app.notch import elide, format_ms
+            g = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            g.setColorAt(0, self._lights[1])
+            g.setColorAt(1, self._lights[0].darker(150))
+            p.fillRect(rect, g)
+            side = rect.width() * 0.5
+            paint_icon(p, "music", QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side), TEXT)
+        p.restore()
+        art.glass_edge(p, shape, rect)
 
-            self.title.setText(elide(info.title or "Spotify", limit))
-            self.artist.setText(elide(info.artist or "", limit + 6))
-            pos = info.position_ms(_time.monotonic())
-            duration = info.duration_ms or 0
-            self.progress.set_value(100.0 * pos / duration if duration else 0)
-            self.elapsed.setText(format_ms(pos))
-            self.total.setText(format_ms(duration) if duration else "--:--")
-        self.play.set_icon("pause" if playing else "play")
-        self.update()
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        info, t = self.info, self.t()
+        playing = bool(info is not None and getattr(info, "playing", False))
+        self._playing += ((1.0 if playing else 0.0) - self._playing) * 0.1
+        if self._blur is not None:
+            side = max(r.width(), r.height()) * 1.2
+            drift = 30 * math.sin(t * 0.2)
+            p.drawPixmap(QRectF(r.center().x() - side / 2 + drift, r.center().y() - side / 2, side, side),
+                         self._blur, QRectF(self._blur.rect()))
+            p.fillRect(r, QColor(9, 6, 18, 120))
+        art.aurora(p, r, self._lights, t * 0.8, 0.12 + 0.3 * self._playing)
+        title = (info.title or "Spotify") if info is not None else "Nada tocando"
+        artist = (info.artist or "") if info is not None else "Dá o play ou peça uma música"
+        if self.big:
+            cover = QRectF(30, 30, 218, 218)
+            x, width = cover.right() + 32, r.right() - 28 - cover.right() - 32
+            lines = art.lay_out(title, sans(32, Weight.Bold), width, 3)
+            y = cover.center().y() - (len(lines) * 38 + 30) / 2 + 30
+            p.setFont(sans(32, Weight.Bold))
+            p.setPen(QColor(TEXT))
+            for i, line in enumerate(lines):
+                p.drawText(QPointF(x, y + i * 38), " ".join(word for word, _, _ in line))
+            art.marquee(p, QRectF(x, y + len(lines) * 38 - 24, width, 26), sans(18), artist, t, alpha(TEXT, 0.75))
+            track = QRectF(32, r.bottom() - 146, r.width() - 64, 18)
+            bars = 46  # a wide equaliser rising behind the progress
+            step = track.width() / bars
+            p.setPen(Qt.PenStyle.NoPen)
+            for i, level in enumerate(art.equaliser_levels(t, bars)):
+                tall = 6 + 64 * level * self._playing * (0.35 + 0.65 * math.sin(math.pi * (i + 0.5) / bars))
+                p.setBrush(alpha(art.blend(self._lights[0], self._lights[1], i / bars).lighter(125), 0.34))
+                p.drawRoundedRect(QRectF(track.left() + i * step + 2, track.top() - 10 - tall, step - 4, tall), 3, 3)
+        else:
+            cover = QRectF(18, 18, 92, 92)
+            x, width = cover.right() + 18, r.right() - 18 - cover.right() - 18
+            art.marquee(p, QRectF(x, 32, width, 28), sans(21, Weight.Bold), title, t, TEXT)
+            art.marquee(p, QRectF(x, 60, width, 20), sans(14), artist, t, alpha(TEXT, 0.75))
+            if playing:
+                art.equaliser(p, QRectF(x, 87, 44, 18), t, self._lights, 6)
+            track = QRectF(20, 134, r.width() - 40, 18)
+        self._paint_cover(p, cover)
+        if info is None or not info.duration_ms:
+            return
+        from desktop_app.notch import format_ms
 
-
-class StatCard(Card):
-    def __init__(self, panel: "DxsPanel", icon: str, title: str, target: str, parent=None):
-        super().__init__(panel.accent.name(), clickable=True, parent=parent)
-        self.clicked.connect(lambda: panel.show_page(target))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(6)
-        self.badge = IconBadge(icon, panel.accent.name())
-        head = QLabel(title)
-        head.setStyleSheet(f"color: {TEXT2}; font-size: 12px; font-weight: 600;")
-        arrow = QLabel("›")
-        arrow.setStyleSheet(f"color: {MUTED}; font-size: 20px;")
-        layout.addLayout(_hbox(self.badge, head, arrow, stretch_at=2))
-        self.number = QLabel("0")
-        self.number.setStyleSheet("font-size: 26px; font-weight: 700;")
-        self.detail = muted_label("", wrap=False)
-        layout.addWidget(self.number)
-        layout.addWidget(self.detail)
-
-    def set_values(self, number: str, detail: str) -> None:
-        self.number.setText(number)
-        fm = QFontMetrics(self.detail.font())
-        self.detail.setText(fm.elidedText(detail, Qt.TextElideMode.ElideRight, max(80, self.width() - 34)))
-
-
-class PcMiniCard(Card):
-    def __init__(self, panel: "DxsPanel", parent=None):
-        super().__init__(panel.accent.name(), clickable=True, parent=parent)
-        self.clicked.connect(lambda: panel.show_page("pc"))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(8)
-        head = QLabel("Meu PC")
-        head.setStyleSheet(f"color: {TEXT2}; font-size: 12px; font-weight: 600;")
-        arrow = QLabel("›")
-        arrow.setStyleSheet(f"color: {MUTED}; font-size: 20px;")
-        layout.addLayout(_hbox(IconBadge("pc", panel.accent.name()), head, arrow, stretch_at=2))
-        self.bars = {}
-        for key, label in (("cpu", "CPU"), ("ram", "RAM")):
-            name = muted_label(label, wrap=False)
-            name.setFixedWidth(30)
-            bar = MiniBar(panel.accent.name())
-            value = QLabel("...")
-            value.setStyleSheet("font-size: 12px; font-weight: 600;")
-            value.setFixedWidth(38)
-            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            row = _hbox(name, bar, value, spacing=8)
-            row.setStretch(1, 1)
-            layout.addLayout(row)
-            self.bars[key] = (bar, value)
-        layout.addStretch(1)
-
-    def set_stats(self, stats: dict) -> None:
-        for key in ("cpu", "ram"):
-            bar, label = self.bars[key]
-            value = float(stats.get(key) or 0)
-            bar.set_value(value)
-            label.setText(f"{value:.0f}%")
+        position = info.position_ms(_time.monotonic())
+        art.progress_wave(p, track, position / info.duration_ms, t, QColor("#ffffff"), self._playing)
+        times = QRectF(track.left(), track.bottom() + 2, track.width(), 18)
+        write(p, times, format_ms(position), sans(13, Weight.DemiBold), alpha(TEXT, 0.75))
+        write(p, times, format_ms(info.duration_ms), sans(13, Weight.DemiBold), alpha(TEXT, 0.75), RIGHT)
 
 
 class Toast(QWidget):
+    """A short message that pops up over the dock."""
+
     def __init__(self, parent):
         super().__init__(parent)
         self.text = ""
@@ -661,67 +566,82 @@ class Toast(QWidget):
     def show_text(self, text: str, colour) -> None:
         self.text = text
         self.colour = QColor(colour)
-        fm = QFontMetrics(font(10, QFont.Weight.DemiBold))
-        w = fm.horizontalAdvance(text) + 56
+        width = int(art.text_width(text, sans(15, Weight.DemiBold))) + 62
         parent = self.parentWidget()
-        self.setGeometry((parent.width() - w) // 2, parent.height() - 86, w, 44)
+        self.setGeometry((parent.width() - width) // 2, parent.height() - 176, width, 62)
         self.show()
         self.raise_()
         self._anim.stop()
         self._anim.start()
 
     def paintEvent(self, event) -> None:
-        t = self._t
-        appear = min(1.0, t / 0.08)
-        leave = 1.0 - max(0.0, (t - 0.85) / 0.15)
-        alpha = max(0.0, min(appear, leave))
-        ease = 1 - (1 - appear) ** 3
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setOpacity(alpha)
-        r = QRectF(self.rect()).adjusted(2, 2 + 10 * (1 - ease), -2, -2)
-        p.setPen(QPen(qcolor(self.colour.name(), 150), 1))
-        p.setBrush(QColor(CARD_HI))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        p.setPen(Qt.PenStyle.NoPen)
+        rise = art.ease_out(self._t / 0.14)
+        leave = 1.0 - max(0.0, (self._t - 0.88) / 0.12)
+        p = start_painting(self)
+        p.setOpacity(max(0.0, min(rise * 1.3, leave, 1.0)))
+        r = QRectF(self.rect()).adjusted(4, 8, -4, -8).translated(0, 14 * (1 - rise) + 8 * (1 - leave))
+        squeeze = r.width() * 0.2 * (1 - rise)
+        r.adjust(squeeze, 0, -squeeze, 0)
+        shape = art.squircle(r, r.height() / 2)
+        p.fillPath(shape, QColor("#1c172b"))
+        art.glass_edge(p, shape, r, 1.3)
+        c = QPointF(r.left() + 22, r.center().y())
+        art.glow(p, c, 18, self.colour, 0.6)
         p.setBrush(self.colour)
-        p.drawEllipse(QPointF(r.left() + 20, r.center().y()), 4, 4)
-        p.setPen(QColor(TEXT))
-        p.setFont(font(10, QFont.Weight.DemiBold))
-        p.drawText(r.adjusted(32, 0, -14, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text)
+        p.drawEllipse(c, 4.5, 4.5)
+        write(p, r.adjusted(38, 0, -10, 0), self.text, sans(15, Weight.DemiBold), TEXT)
         p.end()
 
 
 # ── pages ───────────────────────────────────────────────────────────────
 class Page(QWidget):
+    """One page: a header, then its tiles in ``body``."""
+
     key = ""
 
-    def __init__(self, panel: "DxsPanel", scroll: bool = False):
+    def __init__(self, panel: "DxsPanel", title: str, subtitle: str, *tools: QWidget, scroll: bool = False):
         super().__init__()
         self.panel = panel
+        self.focus_first: Optional[QWidget] = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(16)
+        self.title = QLabel(title)
+        self.title.setObjectName("pageTitle")
+        self.subtitle = QLabel(subtitle)
+        self.subtitle.setObjectName("pageSubtitle")
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        words.addWidget(self.title)
+        words.addWidget(self.subtitle)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addLayout(words, 1)
+        for tool in tools:
+            header.addWidget(tool, 0, Qt.AlignmentFlag.AlignTop)
+        self.corner = QWidget()  # keeps the header clear of the window buttons
+        self.corner.setFixedSize(1, 58)
+        header.addWidget(self.corner)
+        outer.addLayout(header)
+        self.scroll_area = None
         if scroll:
-            area = QScrollArea()
-            area.setWidgetResizable(True)
-            area.setFrameShape(QFrame.Shape.NoFrame)
-            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            inner = QWidget()
-            area.setWidget(inner)
-            outer.addWidget(area)
-            self.body = QVBoxLayout(inner)
-            self.body.setContentsMargins(0, 0, 10, 8)
-            self.scroll_area = area
+            self.scroll_area, self.body = _scroller(GAP)
+            self.body.setContentsMargins(0, 0, 12, 6)
+            outer.addWidget(self.scroll_area, 1)
         else:
             self.body = QVBoxLayout()
             self.body.setContentsMargins(0, 0, 0, 0)
-            outer.addLayout(self.body)
-            self.scroll_area = None
-        self.body.setSpacing(14)
+            self.body.setSpacing(GAP)
+            outer.addLayout(self.body, 1)
 
     @property
     def accent(self) -> QColor:
         return self.panel.accent
+
+    @property
+    def colours(self) -> Tuple[str, str]:
+        first, second = self.panel.dock.colours(self.key)
+        return first.name(), second.name()
 
     def on_show(self) -> None:
         self.refresh()
@@ -736,77 +656,250 @@ class Page(QWidget):
         return []
 
 
+class JarvisCard(Card):
+    """Jarvis on the home page: the sphere, the last exchange and the composer."""
+
+    def __init__(self, panel: "DxsPanel", parent=None):
+        super().__init__(panel.accent.name(), clickable=True, glow=True, live=True, parent=parent)
+        self.panel = panel
+        self.heard = self.reply = ""
+        self._energy = 0.15
+        self._since = -10.0
+        self.clicked.connect(lambda: panel.show_page("chat"))
+        self.setToolTip("Abrir a conversa")
+        self.composer = ComposerBar(panel.accent.name())
+        self.composer.set_live(False)  # it is painted again with this card
+        column = QVBoxLayout(self)
+        column.setContentsMargins(16, 0, 16, 16)
+        column.addStretch(1)
+        column.addWidget(self.composer)
+
+    def set_exchange(self, heard: str, reply: str) -> None:
+        if (heard, reply) != (self.heard, self.reply):
+            self.heard, self.reply, self._since = heard, reply, self.t()
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        t, busy = self.t(), self.panel.busy
+        self._energy += ((1.0 if busy else 0.15) - self._energy) * 0.08
+        lights = art.companions(self.accent)
+        art.aurora(p, r, lights, t * 0.8, 0.22 + 0.2 * self._energy)
+        art.orb(p, QPointF(82, 72), 45, t, lights, self._energy)
+        x, width = 162.0, r.width() - 162 - 26
+        if busy:
+            write(p, QRectF(x, 32, width, 22), self.heard, sans(15), alpha(TEXT, 0.6))
+            art.shimmer_text(p, QRectF(x, 58, width, 32), sans(24, Weight.Bold), "Pensando…", t, self.accent)
+            return
+        if not self.reply:
+            write(p, QRectF(x, 36, width, 34), "Oi! Como posso ajudar?", sans(26, Weight.Bold), TEXT)
+            _, tip = SUGGESTIONS[int(t / 5) % len(SUGGESTIONS)]
+            fade = min(1.0, (t % 5) / 0.5, (5 - t % 5) / 0.5)
+            write(p, QRectF(x, 71 + 6 * (1 - fade), width, 24), f"Tenta: “{tip}”", sans(16), alpha(TEXT, 0.65 * fade))
+            return
+        if self.heard:
+            write(p, QRectF(x, 18, width, 22), self.heard, sans(15), alpha(TEXT, 0.6))
+        size = 21 if len(self.reply) < 60 else 17
+        font = sans(size, Weight.DemiBold)
+        base, y = p.opacity(), 40 + size
+        count = 0
+        for i, line in enumerate(art.lay_out(self.reply, font, width, 3)):
+            for word, dx, _ in line:  # word by word, like in the island
+                k = art.ease_out((t - self._since - count * 0.05) / 0.45)
+                count += 1
+                if k > 0:
+                    p.setOpacity(base * k)
+                    p.setFont(font)
+                    p.setPen(QColor(TEXT))
+                    p.drawText(QPointF(x + dx, y + i * size * 1.38 + 8 * (1 - k)), word)
+        p.setOpacity(base)
+
+
+class SkyCard(Card):
+    """The clock under a living sky. Opens the morning briefing."""
+
+    FRAME_MS = 60
+
+    def __init__(self, panel: "DxsPanel", parent=None):
+        super().__init__(panel.accent.name(), clickable=True, live=True, parent=parent)
+        self.panel = panel
+        self.weather: Optional[dict] = None
+        self._clock_text = ["", "", -10.0]
+        self.clicked.connect(lambda: panel.hooks.call("briefing"))
+        self.setToolTip("Resumo do dia em tela cheia: clima, agenda, notícias, PC e música")
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        t, now = self.t(), datetime.now()
+        text = now.strftime("%H:%M")
+        if text != self._clock_text[1]:
+            self._clock_text = [self._clock_text[1] or text, text, t]
+        weather = self.weather if self.weather and self.weather.get("temp") is not None else None
+        art.sky(p, r, (weather or {}).get("scene") or "clear",
+                weather.get("is_day", True) if weather else 6 <= now.hour < 18, t)
+        shade = QLinearGradient(r.topLeft(), r.topRight())
+        shade.setColorAt(0, QColor(8, 10, 40, 110))
+        shade.setColorAt(0.8, QColor(8, 10, 40, 0))
+        p.fillRect(r, shade)
+        floor = QLinearGradient(r.topLeft(), r.bottomLeft())
+        floor.setColorAt(0.55, QColor(8, 10, 40, 0))
+        floor.setColorAt(1, QColor(8, 10, 40, 120))
+        p.fillRect(r, floor)
+        art.rolling_text(p, 22, 74, tight(74), self._clock_text[0], text, (t - self._clock_text[2]) / 0.8, QColor("#ffffff"))
+        write(p, QRectF(24, 88, r.width() - 48, 24), date_spoken(now), sans(15, Weight.DemiBold), "#ffffff")
+        if weather:
+            temperature = f"{round(float(weather['temp']))}°"
+            write(p, QRectF(23, r.bottom() - 74, 90, 42), temperature, tight(40), "#ffffff")
+            x = 23 + art.text_width(temperature, tight(40)) + 14
+            write(p, QRectF(x, r.bottom() - 71, 150, 20), weather.get("city") or "Agora", sans(15, Weight.Bold), "#ffffff")
+            if weather.get("min") is not None and weather.get("max") is not None:
+                write(p, QRectF(x, r.bottom() - 52, 150, 20), f"{round(weather['min'])}° a {round(weather['max'])}°",
+                      sans(14), alpha("#ffffff", 0.9))
+        k = self._hover
+        font = sans(15, Weight.Bold)
+        pill = QRectF(r.right() - 130, r.bottom() - 58, 112, 40).adjusted(-3 * k, -1.5 * k, 3 * k, 1.5 * k)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(TEXT))
+        p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
+        spot = QPointF(pill.left() + 25, pill.center().y())
+        p.save()
+        p.translate(spot)
+        p.rotate(t * 20 + 90 * k)
+        paint_icon(p, "sun", QRectF(-10, -10, 20, 20), "#ff8a1f", 2.2)
+        p.restore()
+        write(p, pill.adjusted(42, 0, 0, 0), "Meu dia", font, DARK)
+
+
+class TodayCard(Card):
+    """What is left for today: the next reminder and the first tasks, ready to tick."""
+
+    ROWS = 4
+
+    def __init__(self, panel: "DxsPanel", parent=None):
+        super().__init__(panel.accent.name(), clickable=True, parent=parent)
+        self.panel = panel
+        self.clicked.connect(lambda: panel.show_page("tasks"))
+        self.reminder = None
+        self._signature = None
+        self.pending = 0
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(4)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(12, 58, 12, 12)
+        column.addLayout(self.rows)
+        column.addStretch(1)
+
+    def refresh(self) -> None:
+        reminders = self.panel.reminder_store.pending()
+        tasks = self.panel.task_store.pending()
+        self.reminder = reminders[0] if reminders else None
+        self.pending = len(tasks) + len(reminders)
+        self.update()
+        room = self.ROWS - (1 if self.reminder else 0)
+        signature = (tuple(t.id for t in tasks[:room]), self.reminder is not None)
+        if signature == self._signature:
+            return
+        self._signature = signature
+        _clear_layout(self.rows)
+        if self.reminder:
+            self.rows.addSpacing(50)
+        for task in tasks[:room]:
+            row = TaskRow(task, self.panel.accent, small=True)
+            row.toggled.connect(self._toggle)
+            self.rows.addWidget(row)
+
+    def _toggle(self, task_id: str) -> None:
+        self.panel.task_store.toggle(task_id)
+        self.panel.update_badges()
+        self.refresh()
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        now = datetime.now()
+        write(p, QRectF(20, 16, 150, 28), "Pra hoje", sans(19, Weight.Bold), TEXT)
+        if self.pending:
+            write(p, QRectF(20, 16, r.width() - 40, 28), str(self.pending), tight(26), alpha(TEXT, 0.9), RIGHT)
+        if self.reminder:
+            due = self.reminder.due_dt
+            box = QRectF(12, 56, r.width() - 24, 46)
+            p.fillPath(art.squircle(box, 17), alpha(AMBER, 0.16))
+            art.bell(p, QPointF(box.left() + 24, box.center().y()), 21, 0, AMBER)
+            write(p, box.adjusted(46, 4, -12, -21), self.reminder.text, sans(14, Weight.DemiBold), TEXT)
+            when = f"{due:%H:%M}, {countdown(due, now)}" if due.date() == now.date() else f"{day_label(due, now)} às {due:%H:%M}"
+            write(p, box.adjusted(46, 22, -12, -4), when, sans(13), AMBER)
+        if not self.pending:
+            c = QPointF(r.center().x(), r.top() + 128)
+            art.glow(p, c, 80, QColor(COLOURS["tasks"][0]), 0.3)
+            app_tile(p, QRectF(c.x() - 27, c.y() - 27, 54, 54), "check", *COLOURS["tasks"])
+            write(p, QRectF(0, c.y() + 40, r.width(), 24), "Tudo em dia", sans(17, Weight.Bold), TEXT, CENTRE)
+            write(p, QRectF(0, c.y() + 63, r.width(), 22), "Nada pendente por aqui", sans(14), MUTED, CENTRE)
+
+
+class PcMiniCard(Card):
+    """Processor and memory at a glance."""
+
+    def __init__(self, panel: "DxsPanel", parent=None):
+        super().__init__(panel.accent.name(), clickable=True, live=True, parent=parent)
+        self.clicked.connect(lambda: panel.show_page("pc"))
+        self.goal = {"cpu": 0.0, "ram": 0.0}
+        self.shown = dict(self.goal)
+        self.foot = "Medindo…"
+
+    def set_stats(self, stats: dict) -> None:
+        for key in self.goal:
+            self.goal[key] = float(stats.get(key) or 0)
+        free = (stats.get("disk_total") or 0) - (stats.get("disk_used") or 0)
+        self.foot = f"{format_bytes(free)} livres no disco" if free > 0 else ""
+        self.set_live(True)
+        self.update()
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        if all(abs(self.goal[key] - self.shown[key]) < 0.2 for key in self.goal):
+            self.set_live(False)
+        write(p, QRectF(20, 16, 200, 28), "Meu PC", sans(19, Weight.Bold), TEXT)
+        side = min(96.0, (r.width() - 62) / 2)
+        for i, (key, label, tones) in enumerate((("cpu", "CPU", COLOURS["pc"]), ("ram", "RAM", COLOURS["tasks"]))):
+            self.shown[key] += (self.goal[key] - self.shown[key]) * 0.1
+            value = self.shown[key]
+            box = QRectF(r.center().x() + (i - 0.5) * (side + 26) - side / 2, 70, side, side)
+            ring(p, box, value / 100, heat(value, tones), 10)
+            write(p, box, f"{value:.0f}%", tight(27), TEXT, CENTRE)
+            write(p, QRectF(box.left(), box.bottom() + 12, side, 20), label, sans(14, Weight.DemiBold), TEXT2, CENTRE)
+        write(p, QRectF(0, r.bottom() - 38, r.width(), 20), self.foot, sans(13), MUTED, CENTRE)
+
+
+def heat(value: float, tones: Tuple[str, str]) -> Tuple[QColor, QColor]:
+    """The tones of a gauge: amber when it is high, red when it is full."""
+    if value >= 90:
+        return QColor("#ff6b6b"), QColor("#d92d4a")
+    if value >= 75:
+        return QColor("#ffc24d"), QColor("#ff8a3d")
+    return QColor(tones[0]), QColor(tones[1])
+
+
 class HomePage(Page):
     key = "home"
 
     def __init__(self, panel):
-        super().__init__(panel)
-        self.greeting = QLabel()
-        self.greeting.setStyleSheet("font-size: 26px; font-weight: 800;")
-        sub = QLabel("Escreva, fale ou diga “Ei, Jarvis”")
-        sub.setObjectName("pageSubtitle")
-        left = QVBoxLayout()
-        left.setSpacing(2)
-        left.addWidget(self.greeting)
-        left.addWidget(sub)
-        self.clock = QLabel()
-        self.clock.setStyleSheet("font-size: 26px; font-weight: 300;")
-        self.clock.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.date = muted_label("", wrap=False)
-        self.date.setAlignment(Qt.AlignmentFlag.AlignRight)
-        right = QVBoxLayout()
-        right.setSpacing(0)
-        right.addWidget(self.clock)
-        right.addWidget(self.date)
-        self.morning = _button("☀  Bom dia, Jarvis", accent=True)
-        self.morning.setToolTip("Resumo do dia em tela cheia: clima, agenda, notícias, PC e música")
-        self.morning.clicked.connect(lambda: panel.hooks.call("briefing"))
-        head = QHBoxLayout()
-        head.addLayout(left, 1)
-        head.addWidget(self.morning, 0, Qt.AlignmentFlag.AlignVCenter)
-        head.addSpacing(14)
-        head.addLayout(right)
-        self.body.addLayout(head)
-
-        self.composer = ComposerBar(panel.accent.name())
+        super().__init__(panel, "", "Escreva, fale ou diga “Jarvis”")
+        self.jarvis = JarvisCard(panel)
+        self.composer = self.jarvis.composer
         self.composer.submitted.connect(panel.submit)
         self.composer.listen.connect(panel.listen)
-        self.body.addWidget(self.composer)
-
-        self.convo = Card(panel.accent.name())
-        convo_layout = QVBoxLayout(self.convo)
-        convo_layout.setContentsMargins(16, 14, 16, 14)
-        convo_layout.setSpacing(8)
-        more = _button("Ver conversa ›", chip=True)
-        more.clicked.connect(lambda: panel.show_page("chat"))
-        convo_layout.addLayout(_hbox(section_label("Conversa"), more, stretch_at=1))
-        self.messages = QVBoxLayout()
-        self.messages.setSpacing(6)
-        convo_layout.addLayout(self.messages)
-        convo_layout.addStretch(1)
-        self.typing = TypingDots(panel.accent.name())
-        self.typing.hide()
-        convo_layout.addWidget(self.typing)
-
+        self.sky = SkyCard(panel)
         self.music = MusicCard(panel)
-        mid = QHBoxLayout()
-        mid.setSpacing(14)
-        mid.addWidget(self.convo, 11)
-        mid.addWidget(self.music, 9)
-        self.body.addLayout(mid, 1)
-
-        self.reminders = StatCard(panel, "bell", "Lembretes", "reminders")
-        self.tasks = StatCard(panel, "tasks", "Tarefas", "tasks")
+        self.today = TodayCard(panel)
         self.pc = PcMiniCard(panel)
-        low = QHBoxLayout()
-        low.setSpacing(14)
-        for card in (self.reminders, self.tasks, self.pc):
-            card.setFixedHeight(128)
-            low.addWidget(card, 1)
-        self.body.addLayout(low)
+        self.focus_first = self.composer.input
+        first, second = QHBoxLayout(), QHBoxLayout()
+        for row, cards in ((first, ((self.jarvis, 600), (self.sky, 374))),
+                           (second, ((self.music, 374), (self.today, 322), (self.pc, 264)))):
+            row.setSpacing(GAP)
+            for card, share in cards:
+                row.addWidget(card, share)
+        self.jarvis.setFixedHeight(206)
+        self.sky.setFixedHeight(206)
+        self.body.addLayout(first)
+        self.body.addLayout(second, 1)
 
     def reveal_widgets(self):
-        return [self.composer, self.convo, self.music, self.reminders, self.tasks, self.pc]
+        return [self.jarvis, self.sky, self.music, self.today, self.pc]
 
     def on_show(self) -> None:
         self.refresh()
@@ -814,78 +907,86 @@ class HomePage(Page):
         self.music.load_volume()
 
     def reload_messages(self) -> None:
-        _clear_layout(self.messages)
-        recent = self.panel.conversation[-3:]
-        if not recent:
-            empty = muted_label("Nenhuma conversa ainda. Manda um oi pro Jarvis!")
-            self.messages.addWidget(empty)
-            return
-        for msg in recent:
-            self.messages.addWidget(make_bubble(msg["role"], msg["text"], self.accent, 330, small=True))
-        self.typing.setVisible(self.panel.busy)
+        heard = reply = ""
+        for message in reversed(self.panel.conversation):
+            if message["role"] == "user":
+                heard = message["text"]
+                break
+            reply = reply or message["text"]
+        self.jarvis.set_exchange(heard, reply)
 
     def refresh(self) -> None:
-        from desktop_app.notch import format_date_pt, weather_symbol
-
-        now = datetime.now()
-        self.greeting.setText(greeting_for(now, self.panel.user_name()))
-        self.clock.setText(now.strftime("%H:%M"))
-        date = format_date_pt(now)
-        weather = self.panel.hooks.call("weather")
-        if weather and weather.get("temp") is not None:
-            date += f"   {weather_symbol(weather.get('code'), weather.get('is_day', True))} {round(float(weather['temp']))}°"
-        self.date.setText(date)
-        pending = self.panel.reminder_store.pending()
-        if pending:
-            nxt = pending[0]
-            self.reminders.set_values(str(len(pending)), f"Próximo: {nxt.due_dt:%H:%M}, {nxt.text}")
-        else:
-            self.reminders.set_values("0", "Nada agendado")
-        tasks = self.panel.task_store.pending()
-        self.tasks.set_values(str(len(tasks)), tasks[0].text if tasks else "Tudo em dia ✨")
-        self.typing.setVisible(self.panel.busy)
+        self.title.setText(greeting_for(datetime.now(), self.panel.user_name()))
+        self.sky.weather = self.panel.hooks.call("weather")
+        self.today.refresh()
 
     def update_music(self, info, pixmap, colour) -> None:
         self.music.update_music(info, pixmap, colour)
+
+
+class SuggestionCard(Card):
+    """Something to say to Jarvis, one click away."""
+
+    def __init__(self, panel: "DxsPanel", icon: str, text: str, colours: Tuple[str, str], parent=None):
+        super().__init__(panel.accent.name(), clickable=True, parent=parent)
+        self.icon, self.text, self.colours = icon, text, colours
+        self.setFixedHeight(66)
+        self.clicked.connect(lambda: panel.submit(text))
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        app_tile(p, QRectF(16, r.center().y() - 18, 36, 36), self.icon, *self.colours, lit=self._hover)
+        write(p, r.adjusted(66, 0, -14, 0), self.text, sans(15, Weight.DemiBold), TEXT)
+
+
+class ChatWelcome(Living):
+    """The empty conversation: a big sphere and things to try."""
+
+    def __init__(self, panel: "DxsPanel", parent=None):
+        super().__init__(parent)
+        self.panel = panel
+        grid = QGridLayout(self)
+        grid.setContentsMargins(70, 250, 70, 0)
+        grid.setSpacing(12)
+        tones = (COLOURS["chat"], COLOURS["music"], COLOURS["reminders"], COLOURS["tasks"])
+        for i, ((icon, text), colours) in enumerate(zip(SUGGESTIONS, tones)):
+            grid.addWidget(SuggestionCard(panel, icon, text, colours), i // 2, i % 2)
+        grid.setRowStretch(2, 1)
+
+    def paintEvent(self, event) -> None:
+        p = start_painting(self)
+        middle = self.width() / 2
+        art.orb(p, QPointF(middle, 106), 58, self.t(), art.companions(self.panel.accent), 0.25)
+        write(p, QRectF(0, 180, self.width(), 34), "Sobre o que vamos falar?", sans(26, Weight.Bold), TEXT, CENTRE)
+        write(p, QRectF(0, 212, self.width(), 24), "O que você digita aqui e o que fala com a voz ficam na mesma conversa",
+              sans(15), MUTED, CENTRE)
+        p.end()
 
 
 class ChatPage(Page):
     key = "chat"
 
     def __init__(self, panel):
-        super().__init__(panel)
-        clear = _button("Limpar")
+        clear = QPushButton("Limpar")
+        clear.setCursor(Qt.CursorShape.PointingHandCursor)
         clear.clicked.connect(self._clear)
-        self.body.addLayout(page_header("Conversa", "Tudo que você digitou ou falou com o Jarvis.", clear))
-        self.card = Card(panel.accent.name())
-        inner = QVBoxLayout(self.card)
-        inner.setContentsMargins(6, 6, 6, 6)
-        self.area = QScrollArea()
-        self.area.setWidgetResizable(True)
-        self.area.setFrameShape(QFrame.Shape.NoFrame)
-        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        holder = QWidget()
-        self.list = QVBoxLayout(holder)
-        self.list.setContentsMargins(12, 12, 12, 12)
-        self.list.setSpacing(10)
+        super().__init__(panel, "Conversa", "Tudo que você digitou ou falou com o Jarvis", clear)
+        self.clear_button = clear
+        self.welcome = ChatWelcome(panel)
+        self.area, self.list = _scroller(10)
+        self.list.setContentsMargins(90, 4, 80, 8)
         self.list.addStretch(1)
-        self.area.setWidget(holder)
-        inner.addWidget(self.area)
-        self.body.addWidget(self.card, 1)
+        self.body.addWidget(self.welcome, 1)
+        self.body.addWidget(self.area, 1)
         self.typing = TypingDots(panel.accent.name())
         self.typing.hide()
-        self.suggestions = QHBoxLayout()
-        self.suggestions.setSpacing(8)
-        for text in SUGGESTIONS:
-            chip = _button(text, chip=True)
-            chip.clicked.connect(lambda _c=False, t=text: panel.submit(t))
-            self.suggestions.addWidget(chip)
-        self.suggestions.addStretch(1)
-        self.body.addLayout(self.suggestions)
         self.composer = ComposerBar(panel.accent.name(), "Mande uma mensagem pro Jarvis…")
         self.composer.submitted.connect(panel.submit)
         self.composer.listen.connect(panel.listen)
-        self.body.addWidget(self.composer)
+        self.focus_first = self.composer.input
+        line = QHBoxLayout()
+        line.setContentsMargins(70, 0, 70, 0)
+        line.addWidget(self.composer)
+        self.body.addLayout(line)
         self._shown = 0
         self._scroll_anim = QVariantAnimation(self)
         self._scroll_anim.setDuration(320)
@@ -907,44 +1008,42 @@ class ChatPage(Page):
         self._scroll_to_end(False)
 
     def reveal_widgets(self):
-        return [self.card, self.composer]
+        return [self.area if self.panel.conversation else self.welcome, self.composer]
 
     def _clear(self) -> None:
         self.panel.clear_conversation()
 
     def on_show(self) -> None:
         self.rebuild()
-        QTimer.singleShot(0, self.composer.input.setFocus)
+
+    def _sync(self) -> None:
+        """Show the conversation, or the welcome while there is none."""
+        some = bool(self.panel.conversation)
+        self.area.setVisible(some)
+        self.welcome.setVisible(not some)
+        self.clear_button.setVisible(some)
+        self.typing.setVisible(self.panel.busy)
+        self._shown = len(self.panel.conversation)
 
     def rebuild(self) -> None:
         self.typing.setParent(None)
         _clear_layout(self.list)
         self.list.addStretch(1)
         for msg in self.panel.conversation:
-            self.list.addWidget(make_bubble(msg["role"], msg["text"], self.accent, 470))
-        self._shown = len(self.panel.conversation)
+            self.list.addWidget(bubble_row(msg["role"], msg["text"], self.accent))
         self.list.addWidget(self.typing)
-        self.typing.setVisible(self.panel.busy)
-        self._set_suggestions_visible(not self.panel.conversation)
+        self._sync()
         self._jump_timer.start()
 
-    def _set_suggestions_visible(self, visible: bool) -> None:
-        for i in range(self.suggestions.count()):
-            w = self.suggestions.itemAt(i).widget()
-            if w is not None:
-                w.setVisible(visible)
-
     def append_new(self) -> None:
-        """Add the messages that arrived since the last build, with a fade."""
+        """Add the messages that arrived since the last build, each popping in."""
         if len(self.panel.conversation) < self._shown:
             return self.rebuild()
         for msg in self.panel.conversation[self._shown:]:
-            bubble = make_bubble(msg["role"], msg["text"], self.accent, 470)
-            self.list.insertWidget(self.list.count() - 1, bubble)
-            fade_in(bubble, duration_ms=260)
-        self._shown = len(self.panel.conversation)
-        self.typing.setVisible(self.panel.busy)
-        self._set_suggestions_visible(not self.panel.conversation)
+            row = bubble_row(msg["role"], msg["text"], self.accent)
+            self.list.insertWidget(self.list.count() - 1, row)
+            arrive(row, dx=40 if msg["role"] == "user" else -40, dy=12)
+        self._sync()
         self._end_timer.start()
 
     def _scroll_to_end(self, animate: bool = True) -> None:
@@ -958,7 +1057,7 @@ class ChatPage(Page):
         self._scroll_anim.start()
 
 
-BRANCH_COLOURS = ("#ec4899", "#06b6d4", "#22c55e", "#f59e0b", "#3b82f6", "#f43f5e", "#a3e635")
+BRANCH_COLOURS = ("#ff7ac6", "#38d0f5", "#2dd4a0", "#ffb224", "#4aa8ff", "#ff6b6b", "#c9a2ff")
 
 
 class MemoryGraph(QWidget):
@@ -1049,8 +1148,8 @@ class MemoryGraph(QWidget):
     def _node_radius(self, node: dict) -> float:
         info = self.layout_info.get(node["id"], (0, 1))
         if info[1] == 0:
-            return 13.0
-        return 4.5 + min(7.0, math.log1p(int(node.get("access_count") or 0)) * 1.8) + (2 if info[1] == 1 else 0)
+            return 26.0
+        return 6.0 + min(7.0, math.log1p(int(node.get("access_count") or 0)) * 1.8) + (2 if info[1] == 1 else 0)
 
     def _node_at(self, pos: QPointF) -> Optional[str]:
         best, best_d = None, 18.0
@@ -1101,7 +1200,7 @@ class MemoryGraph(QWidget):
 
         if not self.nodes:
             p.setPen(QColor(MUTED))
-            p.setFont(font(10.5))
+            p.setFont(sans(16))
             p.drawText(QRectF(self.rect()).adjusted(40, 0, -40, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                        "A memória ainda está vazia.\nConverse com o Jarvis e ela vai crescendo aqui.")
             p.end()
@@ -1119,14 +1218,14 @@ class MemoryGraph(QWidget):
             grad = QLinearGradient(a, b)
             grad.setColorAt(0, qcolor(colour.name(), 25 if lit else 8))
             grad.setColorAt(1, qcolor(colour.name(), 120 if lit else 18))
-            p.setPen(QPen(grad, 1.3))
+            p.setPen(QPen(grad, 1.8))
             p.drawLine(a, b)
             if lit:
                 phase = (t * 0.32 + self._seeds.get(e["target"], 0)) % 1.0
                 dot = QPointF(a.x() + (b.x() - a.x()) * phase, a.y() + (b.y() - a.y()) * phase)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(qcolor(colour.lighter(150).name(), int(200 * math.sin(phase * math.pi))))
-                p.drawEllipse(dot, 1.8, 1.8)
+                p.drawEllipse(dot, 2.3, 2.3)
 
         for n in self.nodes:
             pos = self._positions.get(n["id"])
@@ -1137,19 +1236,22 @@ class MemoryGraph(QWidget):
             colour = self._colours.get(n["id"], self.accent)
             lit = not searching or self._matches(n)
             focus = n["id"] in (self._hover, self.selected) or (searching and lit)
-            pulse = 0.5 + 0.5 * math.sin(t * 2.2 + self._seeds.get(n["id"], 0))
-            halo = QRadialGradient(pos, radius * (2.6 + (0.8 if focus else 0)))
-            halo.setColorAt(0, qcolor(colour.name(), int((70 + 50 * pulse) * (1 if lit else 0.2))))
-            halo.setColorAt(1, qcolor(colour.name(), 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(halo)
-            p.drawEllipse(pos, radius * 3, radius * 3)
-            body = QRadialGradient(QPointF(pos.x() - radius * 0.35, pos.y() - radius * 0.4), radius * 1.6)
-            body.setColorAt(0, colour.lighter(170))
-            body.setColorAt(1, colour.darker(140))
-            p.setOpacity(1.0 if lit else 0.28)
-            p.setBrush(body)
-            p.drawEllipse(pos, radius, radius)
+            if depth == 0:
+                art.orb(p, pos, radius, t, art.companions(self.accent), 0.3)
+            else:
+                pulse = 0.5 + 0.5 * math.sin(t * 2.2 + self._seeds.get(n["id"], 0))
+                halo = QRadialGradient(pos, radius * (2.6 + (0.8 if focus else 0)))
+                halo.setColorAt(0, qcolor(colour.name(), int((70 + 50 * pulse) * (1 if lit else 0.2))))
+                halo.setColorAt(1, qcolor(colour.name(), 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(halo)
+                p.drawEllipse(pos, radius * 3, radius * 3)
+                body = QRadialGradient(QPointF(pos.x() - radius * 0.35, pos.y() - radius * 0.4), radius * 1.6)
+                body.setColorAt(0, colour.lighter(170))
+                body.setColorAt(1, colour.darker(140))
+                p.setOpacity(1.0 if lit else 0.28)
+                p.setBrush(body)
+                p.drawEllipse(pos, radius, radius)
             if focus:
                 p.setPen(QPen(qcolor("white", 200), 1.4))
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1158,15 +1260,15 @@ class MemoryGraph(QWidget):
                 name = n.get("name") or ""
                 if depth == 0:
                     name = "Você"
-                p.setFont(font(8.8 if depth else 9.5, QFont.Weight.DemiBold if focus or depth == 0 else QFont.Weight.Normal))
+                p.setFont(sans(14 if depth else 16, Weight.Bold if focus or depth == 0 else Weight.Medium))
                 fm = QFontMetrics(p.font())
-                name = fm.elidedText(name, Qt.TextElideMode.ElideRight, 140)
-                w = fm.horizontalAdvance(name) + 14
-                box = QRectF(pos.x() - w / 2, pos.y() + radius + 5, w, 18)
+                name = fm.elidedText(name, Qt.TextElideMode.ElideRight, 160)
+                w = fm.horizontalAdvance(name) + 20
+                box = QRectF(pos.x() - w / 2, pos.y() + radius + 6, w, 24)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(qcolor(CARD_HI, 210))
-                p.drawRoundedRect(box, 9, 9)
-                p.setPen(QColor(TEXT) if focus or depth == 0 else QColor(TEXT2))
+                p.setBrush(QColor(TEXT) if focus and depth else QColor(20, 15, 34, 200))
+                p.drawRoundedRect(box, 12, 12)
+                p.setPen(QColor(DARK) if focus and depth else QColor(TEXT) if depth == 0 else QColor(TEXT2))
                 p.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
             p.setOpacity(1.0)
         p.end()
@@ -1176,15 +1278,13 @@ class MemoryPage(Page):
     key = "memory"
 
     def __init__(self, panel):
-        super().__init__(panel)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Procurar na memória…")
-        self.search.setFixedWidth(220)
+        self.search.setFixedWidth(230)
         self.search.textChanged.connect(lambda text: self.graph.set_query(text))
         reload_btn = IconButton("refresh", "Recarregar", 38, panel.accent.name())
         reload_btn.clicked.connect(self.load)
-        self.body.addLayout(page_header("Memória", "O que o Jarvis aprendeu sobre você, organizado em assuntos.",
-                                        self.search, reload_btn))
+        super().__init__(panel, "Memória", "O que o Jarvis aprendeu sobre você", self.search, reload_btn)
         self.graph_card = Card(panel.accent.name())
         g = QVBoxLayout(self.graph_card)
         g.setContentsMargins(4, 4, 4, 4)
@@ -1192,20 +1292,20 @@ class MemoryPage(Page):
         self.graph.node_clicked.connect(self._show_node)
         g.addWidget(self.graph)
 
-        self.detail = Card(panel.accent.name(), glow=True)
-        self.detail.setFixedWidth(250)
+        self.detail = Card(panel.accent.name())
+        self.detail.setFixedWidth(270)
         d = QVBoxLayout(self.detail)
-        d.setContentsMargins(18, 18, 18, 18)
+        d.setContentsMargins(20, 20, 20, 18)
         d.setSpacing(8)
-        d.addWidget(section_label("Detalhes"))
+        d.addWidget(Tile("memory", COLOURS["memory"], 46))
         self.d_name = QLabel("Clique num ponto")
         self.d_name.setWordWrap(True)
-        self.d_name.setStyleSheet("font-size: 16px; font-weight: 700;")
+        self.d_name.setStyleSheet("font-size: 21px; font-weight: 700;")
         self.d_desc = muted_label("Cada ponto é um assunto que o Jarvis guardou. Os maiores são os mais usados.")
         self.d_meta = muted_label("")
         self.d_data = QLabel("")
         self.d_data.setWordWrap(True)
-        self.d_data.setStyleSheet(f"color: {TEXT2}; font-size: 11px;")
+        self.d_data.setStyleSheet(f"color: {TEXT2}; font-size: 14px;")
         self.d_data.setAlignment(Qt.AlignmentFlag.AlignTop)
         for w in (self.d_name, self.d_desc, self.d_meta, self.d_data):
             d.addWidget(w)
@@ -1216,7 +1316,7 @@ class MemoryPage(Page):
         full.clicked.connect(lambda: panel.hooks.call("open_memory_viewer"))
         d.addWidget(full)
         row = QHBoxLayout()
-        row.setSpacing(14)
+        row.setSpacing(GAP)
         row.addWidget(self.graph_card, 1)
         row.addWidget(self.detail)
         self.body.addLayout(row, 1)
@@ -1263,7 +1363,7 @@ class MemoryPage(Page):
         self.d_desc.setText(node.get("description") or "")
         uses = int(node.get("access_count") or 0)
         self.d_meta.setText(f"Usado {uses} vez{'es' if uses != 1 else ''}, {time_ago(str(node.get('last_accessed') or '')[:19])}")
-        fade_in(self.detail, duration_ms=220)
+        arrive(self.d_name, dx=16, dy=0)
         db = self.panel.db_path()
         nid = node["id"]
 
@@ -1288,23 +1388,22 @@ class MemoryPage(Page):
             self.panel.run_job(fetch, got)
 
 
-class TaskRow(QWidget):
+class TaskRow(Row):
+    """A task to tick. ``small`` is the version of the home page."""
+
     toggled = pyqtSignal(str)
     removed = pyqtSignal(str)
 
-    def __init__(self, task, accent: QColor, parent=None):
-        super().__init__(parent)
+    def __init__(self, task, accent: QColor, small: bool = False, parent=None):
+        super().__init__(accent, 40 if small else 58, parent)
         self.task = task
-        self.accent = QColor(accent)
-        self.setFixedHeight(52)
+        self.small = small
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._hover = 0.0
         self._check = 1.0 if task.done else 0.0
-        self.delete = IconButton("trash", "Apagar", 30, accent.name(), parent=self)
-        self.delete.clicked.connect(lambda: self.removed.emit(self.task.id))
-        self.delete.hide()
+        if not small:
+            self.add_button("trash", "Apagar").clicked.connect(lambda: self.removed.emit(self.task.id))
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(240)
+        self._anim.setDuration(360)
         self._anim.setEasingCurve(QEasingCurve.Type.OutBack)
         self._anim.valueChanged.connect(self._on_check)
         self._anim.finished.connect(lambda: self.toggled.emit(self.task.id))
@@ -1313,78 +1412,99 @@ class TaskRow(QWidget):
         self._check = float(value)
         self.update()
 
-    def resizeEvent(self, event) -> None:
-        self.delete.move(self.width() - 42, (self.height() - 30) // 2)
-        super().resizeEvent(event)
-
-    def enterEvent(self, event) -> None:
-        self._hover = 1.0
-        self.delete.show()
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hover = 0.0
-        self.delete.hide()
-        self.update()
-        super().leaveEvent(event)
-
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._anim.state() != QVariantAnimation.State.Running:
             self._anim.setStartValue(self._check)
             self._anim.setEndValue(0.0 if self.task.done else 1.0)
             self._anim.start()
-        super().mouseReleaseEvent(event)
+        event.accept()
 
     def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 2, -1, -2)
-        p.setPen(QPen(qcolor(self.accent.name(), 90) if self._hover else QColor(LINE), 1))
-        p.setBrush(QColor(CARD_HI if self._hover else CARD))
-        p.drawRoundedRect(r, 13, 13)
-        c = QPointF(r.left() + 26, r.center().y())
-        k = max(0.0, min(1.2, self._check))
-        p.setPen(QPen(self.accent if k > 0.05 else QColor(MUTED), 1.6))
-        p.setBrush(qcolor(self.accent.name(), int(255 * min(1.0, k))))
-        p.drawEllipse(c, 9, 9)
-        if k > 0.05:
-            p.save()
-            p.setClipRect(QRectF(c.x() - 10, c.y() - 10, 20 * min(1.0, k), 20))
-            paint_icon(p, "check", QRectF(c.x() - 7, c.y() - 7, 14, 14), QColor("white"), 2.4)
-            p.restore()
-        f = font(10.5, QFont.Weight.Medium)
-        f.setStrikeOut(self.task.done)
-        p.setFont(f)
-        p.setPen(QColor(MUTED if self.task.done else TEXT))
-        fm = QFontMetrics(f)
-        text_rect = QRectF(r.left() + 48, r.top(), r.width() - 48 - 140, r.height())
-        p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                   fm.elidedText(self.task.text, Qt.TextElideMode.ElideRight, int(text_rect.width())))
-        if not self._hover:
-            p.setFont(font(8.5))
-            p.setPen(QColor(MUTED))
+        p = start_painting(self)
+        if self.small:
+            r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            p.fillPath(art.squircle(r, 15), alpha("#ffffff", 0.1 * self._hover))
+        else:
+            r = self.paint_glass(p)
+        c = QPointF(r.left() + (20 if self.small else 32), r.center().y())
+        size = 10 if self.small else 12.5
+        k = max(0.0, self._check)
+        lit = min(1.0, k)
+        p.setPen(QPen(alpha("#ffffff", 0.38 + 0.4 * self._hover), 1.8))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(c, size, size)
+        if k > 0.02:
+            g = QLinearGradient(c.x() - size, c.y() - size, c.x() + size, c.y() + size)
+            g.setColorAt(0, QColor(COLOURS["tasks"][0]))
+            g.setColorAt(1, QColor(COLOURS["tasks"][1]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(g)
+            p.drawEllipse(c, (size + 1) * k, (size + 1) * k)
+            side = size * 1.3 * lit
+            paint_icon(p, "check", QRectF(c.x() - side / 2, c.y() - side / 2, side, side), "#ffffff", 3.0)
+            if 0.02 < k < 1 and not self.task.done:  # sparks leave the circle
+                p.setPen(QPen(alpha(COLOURS["tasks"][0], 1 - lit), 2.2, cap=Qt.PenCapStyle.RoundCap))
+                for i in range(8):
+                    a = i * math.pi / 4
+                    p.drawPoint(QPointF(c.x() + math.cos(a) * size * (1 + lit), c.y() + math.sin(a) * size * (1 + lit)))
+        font = sans(15 if self.small else 17, Weight.DemiBold)
+        x = c.x() + size + (11 if self.small else 16)
+        area = QRectF(x, r.top(), r.right() - x - (10 if self.small else 140), r.height())
+        write(p, area, self.task.text, font, alpha(TEXT, 1 - 0.55 * lit))
+        if lit > 0:  # the line crosses the words
+            width = min(area.width(), art.text_width(self.task.text, font)) * lit
+            p.setPen(QPen(alpha(TEXT, 0.6), 1.6, cap=Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(x, r.center().y() + 1), QPointF(x + width, r.center().y() + 1))
+        if not self.small and self._hover < 0.5:
             stamp = self.task.done_at if self.task.done else self.task.created
-            p.drawText(QRectF(r.right() - 130, r.top(), 116, r.height()),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                       ("feita " if self.task.done else "") + time_ago(stamp))
+            write(p, r.adjusted(0, 0, -20, 0), ("feita " if self.task.done else "") + time_ago(stamp), sans(13),
+                  alpha(MUTED, 1 - 2 * self._hover), RIGHT)
         p.end()
+
+
+class ProgressCard(Card):
+    """How much of the list is done."""
+
+    def __init__(self, panel: "DxsPanel", parent=None):
+        super().__init__(panel.accent.name(), live=True, parent=parent)
+        self.done = self.total = 0
+        self._value = 0.0
+
+    def set_counts(self, done: int, total: int) -> None:
+        self.done, self.total = done, total
+        self.set_live(True)
+        self.update()
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        tones = [QColor(c) for c in COLOURS["tasks"]]
+        goal = self.done / self.total if self.total else 0.0
+        self._value += (goal - self._value) * 0.09
+        if abs(goal - self._value) < 0.002:
+            self.set_live(False)
+        side = 150.0
+        box = QRectF(r.center().x() - side / 2, 34, side, side)
+        art.glow(p, box.center(), 120, tones[0], 0.12 + 0.2 * self._value)
+        ring(p, box, self._value, tones, 15)
+        write(p, box.adjusted(0, -8, 0, -12), f"{self.done}", tight(56), TEXT, CENTRE)
+        write(p, box.adjusted(0, 62, 0, 0), f"de {self.total}", sans(14, Weight.DemiBold), TEXT2, CENTRE)
+        left = self.total - self.done
+        title = "Sua lista está livre" if not self.total else "Tudo feito!" if not left else f"Falta{'m' if left > 1 else ''} {left}"
+        write(p, QRectF(0, box.bottom() + 24, r.width(), 30), title, sans(21, Weight.Bold), TEXT, CENTRE)
+        write(p, QRectF(0, box.bottom() + 54, r.width(), 22), "Bora anotar a primeira?" if not self.total else "Lista zerada, parabéns" if not left else "pra fechar a lista",
+              sans(14), MUTED, CENTRE)
 
 
 class TasksPage(Page):
     key = "tasks"
 
     def __init__(self, panel):
-        super().__init__(panel)
-        self.counter = muted_label("", wrap=False)
-        self.body.addLayout(page_header("Tarefas", "Sua lista de afazeres. Também dá pra pedir: “Jarvis, adiciona a tarefa…”",
-                                        self.counter))
+        super().__init__(panel, "Tarefas", "Também dá pra pedir: “Jarvis, adiciona a tarefa…”")
         self.input = QLineEdit()
         self.input.setPlaceholderText("Nova tarefa… (Enter pra adicionar)")
         self.input.returnPressed.connect(self._add)
-        add = IconButton("plus", "Adicionar", 40, panel.accent.name(), filled=True)
+        self.focus_first = self.input
+        add = IconButton("plus", "Adicionar", 40, panel.accent.name(), look="accent")
         add.clicked.connect(self._add)
-        self.body.addLayout(_hbox(self.input, add))
         self.filters = {}
         chips = QHBoxLayout()
         chips.setSpacing(8)
@@ -1394,23 +1514,32 @@ class TasksPage(Page):
             chips.addWidget(chip)
             self.filters[key] = chip
         chips.addStretch(1)
-        clear = _button("Limpar feitas")
-        clear.clicked.connect(self._clear_done)
-        chips.addWidget(clear)
-        self.body.addLayout(chips)
         self.filter = "pending"
         self.filters["pending"].setChecked(True)
-        self.area = QScrollArea()
-        self.area.setWidgetResizable(True)
-        self.area.setFrameShape(QFrame.Shape.NoFrame)
-        holder = QWidget()
-        self.list = QVBoxLayout(holder)
-        self.list.setContentsMargins(0, 0, 8, 0)
-        self.list.setSpacing(6)
-        self.area.setWidget(holder)
-        self.body.addWidget(self.area, 1)
+        self.area, self.list = _scroller()
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        left.addLayout(_hbox(self.input, add))
+        left.addLayout(chips)
+        left.addWidget(self.area, 1)
+        self.progress = ProgressCard(panel)
+        self.progress.setFixedWidth(270)
+        side = QVBoxLayout(self.progress)
+        side.setContentsMargins(20, 0, 20, 20)
+        side.addStretch(1)
+        self.clear_button = _button("Limpar as feitas")
+        self.clear_button.clicked.connect(self._clear_done)
+        side.addWidget(self.clear_button)
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        row.addLayout(left, 1)
+        row.addWidget(self.progress)
+        self.body.addLayout(row, 1)
         self._known: set = set()
         self._signature = None
+
+    def reveal_widgets(self):
+        return [self.area, self.progress]
 
     def _set_filter(self, key: str) -> None:
         self.filter = key
@@ -1443,8 +1572,9 @@ class TasksPage(Page):
 
     def refresh(self) -> None:
         tasks = self.panel.task_store.all()
-        pending = sum(1 for t in tasks if not t.done)
-        self.counter.setText(f"{pending} pendente{'s' if pending != 1 else ''}, {len(tasks) - pending} feita{'s' if len(tasks) - pending != 1 else ''}")
+        done = sum(1 for t in tasks if t.done)
+        self.progress.set_counts(done, len(tasks))
+        self.clear_button.setEnabled(done > 0)
         shown = [t for t in tasks if self.filter == "all" or (t.done == (self.filter == "done"))]
         signature = (self.filter, tuple((t.id, t.done) for t in shown))
         if signature == self._signature:
@@ -1452,129 +1582,109 @@ class TasksPage(Page):
         self._signature = signature
         _clear_layout(self.list)
         if not shown:
-            text = {"pending": "Nada pendente. Aproveita! ✨", "done": "Nenhuma tarefa feita ainda.",
-                    "all": "Sua lista está vazia. Escreva uma tarefa acima."}[self.filter]
-            empty = muted_label(text)
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.list.addSpacing(40)
-            self.list.addWidget(empty)
+            title, text = {"pending": ("Nada pendente", "Aproveita! Ou escreva a próxima tarefa ali em cima."),
+                           "done": ("Nenhuma tarefa feita ainda", "Marque uma e ela aparece aqui."),
+                           "all": ("Sua lista está vazia", "Escreva a primeira tarefa ali em cima.")}[self.filter]
+            self.list.addSpacing(30)
+            self.list.addWidget(EmptyState("tasks", title, text, COLOURS["tasks"]))
         for task in shown:
             row = TaskRow(task, self.accent)
             row.toggled.connect(self._toggle)
             row.removed.connect(self._remove)
             self.list.addWidget(row)
             if task.id not in self._known:
-                fade_in(row, duration_ms=260)
+                arrive(row, dx=-30, dy=0)
         self._known = {t.id for t in tasks}
         self.list.addStretch(1)
 
 
-class ReminderRow(QWidget):
+class ReminderRow(Row):
     removed = pyqtSignal(str)
 
     def __init__(self, reminder, accent: QColor, parent=None):
-        super().__init__(parent)
+        super().__init__(accent, 76, parent)
         self.reminder = reminder
-        self.accent = QColor(accent)
-        self.setFixedHeight(64)
-        self._hover = False
-        self.delete = IconButton("trash", "Cancelar lembrete", 30, accent.name(), parent=self)
-        self.delete.clicked.connect(lambda: self.removed.emit(self.reminder.id))
-        self.delete.hide()
-
-    def resizeEvent(self, event) -> None:
-        self.delete.move(self.width() - 42, (self.height() - 30) // 2)
-        super().resizeEvent(event)
-
-    def enterEvent(self, event) -> None:
-        self._hover = True
-        self.delete.show()
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hover = False
-        self.delete.hide()
-        self.update()
-        super().leaveEvent(event)
+        self.add_button("trash", "Cancelar lembrete").clicked.connect(lambda: self.removed.emit(self.reminder.id))
 
     def paintEvent(self, event) -> None:
-        now = datetime.now()
-        due = self.reminder.due_dt
-        soon = (due - now).total_seconds() < 3600
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 2, -1, -2)
-        p.setPen(QPen(qcolor(self.accent.name(), 90) if self._hover else QColor(LINE), 1))
-        p.setBrush(QColor(CARD_HI if self._hover else CARD))
-        p.drawRoundedRect(r, 14, 14)
-        chip = QRectF(r.left() + 10, r.top() + 8, 70, r.height() - 16)
-        colour = QColor(AMBER) if soon else self.accent
-        grad = QLinearGradient(chip.topLeft(), chip.bottomRight())
-        grad.setColorAt(0, qcolor(colour.name(), 90))
-        grad.setColorAt(1, qcolor(colour.name(), 35))
+        now, due = datetime.now(), self.reminder.due_dt
+        left = (due - now).total_seconds()
+        soon = left < 3600
+        tones = (AMBER, "#ff7a3d") if soon else COLOURS["reminders"]
+        p = start_painting(self)
+        r = self.paint_glass(p)
+        write(p, QRectF(22, r.top() + 9, 92, 38), due.strftime("%H:%M"), tight(33), TEXT)
+        write(p, QRectF(23, r.top() + 46, 92, 18), day_label(due, now), sans(13, Weight.DemiBold), tones[0])
+        g = QLinearGradient(0, r.top() + 16, 0, r.bottom() - 16)
+        g.setColorAt(0, QColor(tones[0]))
+        g.setColorAt(1, QColor(tones[1]))
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(grad)
-        p.drawRoundedRect(chip, 10, 10)
-        p.setPen(QColor(TEXT))
-        p.setFont(font(12, QFont.Weight.Bold))
-        p.drawText(chip.adjusted(0, 3, 0, -14), Qt.AlignmentFlag.AlignCenter, due.strftime("%H:%M"))
-        p.setFont(font(7.5, QFont.Weight.DemiBold))
-        p.setPen(qcolor("white", 190))
-        p.drawText(chip.adjusted(0, 22, 0, -2), Qt.AlignmentFlag.AlignCenter, day_label(due, now).upper())
-        p.setFont(font(10.5, QFont.Weight.Medium))
-        p.setPen(QColor(TEXT))
-        fm = QFontMetrics(p.font())
-        text_rect = QRectF(chip.right() + 14, r.top() + 10, r.width() - chip.width() - 150, 22)
-        p.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   fm.elidedText(self.reminder.text, Qt.TextElideMode.ElideRight, int(text_rect.width())))
-        p.setFont(font(8.5))
-        p.setPen(QColor(AMBER) if soon else QColor(MUTED))
-        p.drawText(QRectF(text_rect.left(), r.top() + 32, 200, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   "⏰ " + countdown(due, now))
+        p.setBrush(g)
+        p.drawRoundedRect(QRectF(118, r.top() + 16, 4, r.height() - 32), 2, 2)
+        write(p, QRectF(138, r.top() + 14, r.width() - 138 - 110, 26), self.reminder.text, sans(17, Weight.DemiBold), TEXT)
+        write(p, QRectF(138, r.top() + 41, 240, 20), countdown(due, now), sans(14), tones[0] if soon else MUTED)
+        if self._hover < 0.5:
+            p.setOpacity(1 - 2 * self._hover)
+            box = QRectF(r.right() - 58, r.center().y() - 18, 36, 36)
+            if soon:  # the last hour empties like a timer
+                ring(p, box, max(0.0, left) / 3600, [QColor(c) for c in tones], 4)
+                art.bell(p, box.center(), 17, 10 * math.sin(self.t() * 5) if left < 300 else 0, AMBER)
+            else:
+                art.bell(p, box.center(), 21, 0, alpha("#ffffff", 0.3))
         p.end()
 
 
 class RemindersPage(Page):
     key = "reminders"
 
+    WHEN = ("10 min", "30 min", "1 hora", "amanhã 8h")
+
     def __init__(self, panel):
-        super().__init__(panel)
-        self.body.addLayout(page_header("Lembretes", "Na hora certa o Jarvis toca um alerta e mostra na ilha."))
+        super().__init__(panel, "Lembretes", "Na hora certa o Jarvis toca um alerta e mostra na ilha")
+        self.area, self.list = _scroller()
         form = Card(panel.accent.name(), glow=True)
+        form.tint = QColor(COLOURS["reminders"][0])
+        form.setFixedWidth(330)
         f = QVBoxLayout(form)
-        f.setContentsMargins(16, 14, 16, 14)
-        f.setSpacing(8)
+        f.setContentsMargins(22, 22, 22, 20)
+        f.setSpacing(10)
+        f.addLayout(_hbox(Tile("bell", COLOURS["reminders"], 40), card_title("Novo lembrete"), spacing=12, stretch_at=2))
+        f.addSpacing(4)
         self.what = QLineEdit()
-        self.what.setPlaceholderText("Lembrar de… (ex.: tomar água)")
+        self.what.setPlaceholderText("Lembrar de… ex.: tomar água")
+        self.focus_first = self.what
         self.when = QLineEdit()
-        self.when.setPlaceholderText("Quando? 10 min, 15:30 ou amanhã 9h")
-        self.when.setFixedWidth(240)
+        self.when.setPlaceholderText("Quando? 10 min, 15:30…")
         self.what.returnPressed.connect(self.when.setFocus)
         self.when.returnPressed.connect(self._add)
-        add = IconButton("plus", "Criar lembrete", 40, panel.accent.name(), filled=True)
-        add.clicked.connect(self._add)
-        f.addLayout(_hbox(self.what, self.when, add))
+        f.addWidget(self.what)
+        f.addWidget(self.when)
+        chips = QGridLayout()
+        chips.setSpacing(8)
+        for i, text in enumerate(self.WHEN):
+            chip = _button(text, chip=True)
+            chip.clicked.connect(lambda _c=False, value=text: self.when.setText(value))
+            chips.addWidget(chip, i // 2, i % 2)
+        f.addLayout(chips)
         self.error = QLabel("")
-        self.error.setStyleSheet(f"color: {RED}; font-size: 11px;")
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet("color: #ff8b8b; font-size: 13px;")
         self.error.hide()
         f.addWidget(self.error)
+        f.addStretch(1)
+        add = _button("Criar lembrete", accent=True)
+        add.clicked.connect(self._add)
+        f.addWidget(add)
         self.form = form
-        self.body.addWidget(form)
-        self.body.addWidget(section_label("Próximos"))
-        self.area = QScrollArea()
-        self.area.setWidgetResizable(True)
-        self.area.setFrameShape(QFrame.Shape.NoFrame)
-        holder = QWidget()
-        self.list = QVBoxLayout(holder)
-        self.list.setContentsMargins(0, 0, 8, 0)
-        self.list.setSpacing(6)
-        self.area.setWidget(holder)
-        self.body.addWidget(self.area, 1)
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        row.addWidget(self.area, 1)
+        row.addWidget(form)
+        self.body.addLayout(row, 1)
         self._signature = None
 
     def reveal_widgets(self):
-        return [self.form]
+        return [self.area, self.form]
 
     def _add(self) -> None:
         text = self.what.text().strip()
@@ -1598,7 +1708,7 @@ class RemindersPage(Page):
     def _fail(self, text: str) -> None:
         self.error.setText(text)
         self.error.show()
-        fade_in(self.error, duration_ms=200)
+        arrive(self.error, dx=-14, dy=0)
 
     def _remove(self, reminder_id: str) -> None:
         self.panel.reminder_store.cancel(reminder_id)
@@ -1618,15 +1728,14 @@ class RemindersPage(Page):
         self._signature = signature
         _clear_layout(self.list)
         if not pending:
-            empty = muted_label("Nenhum lembrete. Crie um acima ou peça: “Jarvis, me lembra de… em 20 minutos”.")
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.list.addSpacing(30)
-            self.list.addWidget(empty)
+            self.list.addSpacing(70)
+            self.list.addWidget(EmptyState("bell", "Nenhum lembrete", "Crie um ao lado ou peça: “Jarvis, me lembra de…”",
+                                           COLOURS["reminders"]))
         for i, reminder in enumerate(pending):
             row = ReminderRow(reminder, self.accent)
             row.removed.connect(self._remove)
             self.list.addWidget(row)
-            fade_in(row, delay_ms=40 * min(i, 8), duration_ms=260)
+            arrive(row, delay_ms=45 * min(i, 8), dx=-30, dy=0)
         self.list.addStretch(1)
 
 
@@ -1634,28 +1743,29 @@ class MusicPage(Page):
     key = "music"
 
     def __init__(self, panel):
-        super().__init__(panel)
-        self.body.addLayout(page_header("Música", "O que está tocando no Spotify, com controles e volume."))
+        super().__init__(panel, "Música", "O que está tocando no Spotify")
         self.player = MusicCard(panel, big=True)
         side = Card(panel.accent.name())
+        side.setFixedWidth(320)
         s = QVBoxLayout(side)
-        s.setContentsMargins(18, 16, 18, 16)
+        s.setContentsMargins(20, 22, 20, 20)
         s.setSpacing(10)
-        s.addWidget(section_label("Pedir uma música"))
+        s.addWidget(card_title("Pedir uma música"))
         self.ask = QLineEdit()
         self.ask.setPlaceholderText("Ex.: Into It, Chase Atlantic")
         self.ask.returnPressed.connect(self._play)
-        go = IconButton("play", "Tocar", 40, panel.accent.name(), filled=True)
+        self.focus_first = self.ask
+        go = IconButton("play", "Tocar", 40, panel.accent.name(), look="accent")
         go.clicked.connect(self._play)
-        s.addLayout(_hbox(self.ask, go))
-        s.addWidget(section_label("Atalhos"))
-        for icon_text, command in (("❤  Minhas músicas curtidas", "toca minhas músicas curtidas"),
-                                   ("📃  Minhas playlists", "quais são minhas playlists"),
-                                   ("🎵  O que está tocando?", "que música está tocando")):
-            btn = _button(icon_text)
-            btn.setStyleSheet("text-align: left; padding-left: 14px;")
-            btn.clicked.connect(lambda _c=False, c=command: self._say(c))
-            s.addWidget(btn)
+        s.addLayout(_hbox(self.ask, go, spacing=8))
+        s.addSpacing(10)
+        s.addWidget(card_title("Atalhos"))
+        for icon, text, command in (("heart", "Músicas curtidas", "toca minhas músicas curtidas"),
+                                    ("list", "Minhas playlists", "quais são minhas playlists"),
+                                    ("music", "O que está tocando?", "que música está tocando")):
+            row = ActionRow(icon, text, *COLOURS["music"])
+            row.clicked.connect(lambda c=command: self._say(c))
+            s.addWidget(row)
         s.addStretch(1)
         s.addWidget(muted_label("Tocar pedidos usa o Spotify Premium conectado. Pausar e pular funcionam sempre."))
         connect = _button("Conectar Spotify")
@@ -1663,9 +1773,9 @@ class MusicPage(Page):
         s.addWidget(connect)
         self.side = side
         row = QHBoxLayout()
-        row.setSpacing(14)
-        row.addWidget(self.player, 3)
-        row.addWidget(side, 2)
+        row.setSpacing(GAP)
+        row.addWidget(self.player, 1)
+        row.addWidget(side)
         self.body.addLayout(row, 1)
 
     def reveal_widgets(self):
@@ -1687,31 +1797,43 @@ class MusicPage(Page):
         self.player.update_music(info, pixmap, colour)
 
 
-class ClipRow(QWidget):
+def clip_kind(text: str) -> Tuple[str, str, Tuple[str, str]]:
+    """What a copied text is: (name, icon, colours of its tile)."""
+    text = text.strip()
+    if text.startswith(("http://", "https://", "www.")) and len(text.split()) == 1:
+        return "Link", "external", COLOURS["chat"]
+    if any(mark in text for mark in ("()", "();", " = ", "{", "</", "=>")) or text.startswith(("Sub ", "def ", "=")):
+        return "Código", "list", COLOURS["brain"]
+    return "Texto", "copy", COLOURS["clipboard"]
+
+
+class ClipRow(Row):
+    """A copied text as a small card. A click copies it again."""
+
     copy_requested = pyqtSignal(object)
     pin_requested = pyqtSignal(str)
     removed = pyqtSignal(str)
 
     def __init__(self, clip, accent: QColor, parent=None):
-        super().__init__(parent)
+        super().__init__(accent, 130, parent)
         self.clip = clip
-        self.accent = QColor(accent)
-        self.setFixedHeight(62)
+        self.kind, self.icon, self.colours = clip_kind(clip.text)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._hover = False
         self._flash = 0.0
-        self.pin = IconButton("pin", "Fixar", 28, accent.name(), parent=self)
+        self.pin = self.add_button("pin", "Fixar")
         self.pin.active = clip.pinned
-        self.pin.clicked.connect(lambda: self.pin_requested.emit(self.clip.id))
-        self.delete = IconButton("trash", "Apagar", 28, accent.name(), parent=self)
-        self.delete.clicked.connect(lambda: self.removed.emit(self.clip.id))
         self.pin.setVisible(clip.pinned)
-        self.delete.hide()
+        self.pin.clicked.connect(lambda: self.pin_requested.emit(self.clip.id))
+        self.add_button("trash", "Apagar").clicked.connect(lambda: self.removed.emit(self.clip.id))
         self._anim = QVariantAnimation(self)
         self._anim.setStartValue(1.0)
         self._anim.setEndValue(0.0)
-        self._anim.setDuration(900)
+        self._anim.setDuration(1100)
         self._anim.valueChanged.connect(self._on_flash)
+
+    def place_buttons(self) -> None:
+        self.buttons[1].move(self.width() - 46, 11)
+        self.buttons[0].move(self.width() - 82, 11)
 
     def _on_flash(self, value) -> None:
         self._flash = float(value)
@@ -1721,88 +1843,66 @@ class ClipRow(QWidget):
         self._anim.stop()
         self._anim.start()
 
-    def resizeEvent(self, event) -> None:
-        y = (self.height() - 28) // 2
-        self.delete.move(self.width() - 38, y)
-        self.pin.move(self.width() - 72, y)
-        super().resizeEvent(event)
-
-    def enterEvent(self, event) -> None:
-        self._hover = True
-        self.delete.show()
-        self.pin.show()
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hover = False
-        self.delete.hide()
-        self.pin.setVisible(self.clip.pinned)
-        self.update()
-        super().leaveEvent(event)
-
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.copy_requested.emit(self)
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 2, -1, -2)
-        border = qcolor(self.accent.name(), 90) if self._hover or self.clip.pinned else QColor(LINE)
-        p.setPen(QPen(border, 1))
-        p.setBrush(QColor(CARD_HI if self._hover else CARD))
-        p.drawRoundedRect(r, 13, 13)
+        p = start_painting(self)
+        r = self.paint_glass(p)
         if self._flash > 0:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(qcolor(self.accent.name(), int(90 * self._flash)))
-            p.drawRoundedRect(r, 13, 13)
-        text = " ".join(self.clip.text.split())
-        p.setFont(font(10))
-        p.setPen(QColor(TEXT))
-        right_pad = 90 if self._hover else 90
-        area = QRectF(r.left() + 16, r.top() + 8, r.width() - 16 - right_pad, 34)
-        fm = QFontMetrics(p.font())
-        first = fm.elidedText(text, Qt.TextElideMode.ElideRight, int(area.width()))
-        p.drawText(QRectF(area.left(), area.top(), area.width(), 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, first)
-        p.setFont(font(8.5))
-        p.setPen(QColor(MUTED))
-        info = "Copiado! ✓" if self._flash > 0.2 else f"{time_ago(self.clip.at)}, {len(self.clip.text)} caracteres"
-        if self._flash > 0.2:
-            p.setPen(self.accent.lighter(150))
-        p.drawText(QRectF(area.left(), area.top() + 22, area.width(), 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, info)
+            p.fillPath(art.squircle(r, 20), alpha(self.colours[0], 0.35 * self._flash))
+        app_tile(p, QRectF(14, 13, 30, 30), self.icon, *self.colours, lit=self._hover)
+        copied = self._flash > 0.15
+        write(p, QRectF(54, 12, r.width() - 54 - 84, 17), "Copiado!" if copied else self.kind, sans(14, Weight.Bold), TEXT)
+        write(p, QRectF(54, 28, r.width() - 54 - 84, 17), time_ago(self.clip.at), sans(12), MUTED)
+        font = sans(14)
+        p.setFont(font)
+        p.setPen(alpha(TEXT, 0.86))
+        text = " ".join(self.clip.text[:600].split())
+        words = text.split() if self.kind != "Link" else [text]
+        if any(art.text_width(word, font) > r.width() - 32 for word in words):  # no spaces to break at
+            write(p, QRectF(16, 54, r.width() - 32, 20), text, font, alpha(TEXT, 0.86))
+        else:
+            for i, line in enumerate(art.lay_out(text, font, r.width() - 32, 3)):
+                p.drawText(QPointF(16, 70 + i * 21), " ".join(word for word, _, _ in line))
         p.end()
 
 
 class ClipboardPage(Page):
     key = "clipboard"
 
+    COLUMNS = 3
+
     def __init__(self, panel):
-        super().__init__(panel)
         self.capture = Toggle(panel.accent.name())
         self.capture.setToolTip("Guardar o que eu copio")
         self.capture.toggled.connect(self._toggle_capture)
-        label = muted_label("Guardar", wrap=False)
-        self.body.addLayout(page_header("Copiados", "Tudo que você copiou com Ctrl+C. Clique pra copiar de novo.",
-                                        label, self.capture))
+        super().__init__(panel, "Copiados", "Clique num cartão pra copiar de novo")
         self.search = QLineEdit()
         self.search.setPlaceholderText("Procurar no que você copiou…")
         self.search.textChanged.connect(lambda _t: self._rebuild(force=True))
+        self.focus_first = self.search
         clear = _button("Limpar")
         clear.clicked.connect(self._clear)
-        self.body.addLayout(_hbox(self.search, clear))
-        self.area = QScrollArea()
-        self.area.setWidgetResizable(True)
-        self.area.setFrameShape(QFrame.Shape.NoFrame)
-        holder = QWidget()
-        self.list = QVBoxLayout(holder)
-        self.list.setContentsMargins(0, 0, 8, 0)
-        self.list.setSpacing(6)
-        self.area.setWidget(holder)
+        label = QLabel("Guardar o que eu copio")
+        line = _hbox(self.search, label, self.capture, clear, spacing=12)
+        line.setStretch(0, 1)
+        self.body.addLayout(line)
+        self.area, column = _scroller()
+        self.list = QGridLayout()
+        self.list.setSpacing(12)
+        for i in range(self.COLUMNS):
+            self.list.setColumnStretch(i, 1)
+        column.addLayout(self.list)
+        column.addStretch(1)
         self.body.addWidget(self.area, 1)
         self.body.addWidget(muted_label("Fica só neste PC. Senhas copiadas de gerenciadores de senha não são guardadas."))
         self._signature = None
+
+    def reveal_widgets(self):
+        return [self.area]
 
     def on_show(self) -> None:
         cfg = self.panel.settings()
@@ -1850,114 +1950,158 @@ class ClipboardPage(Page):
         known = {cid for cid, _ in old[1]} if old else set()
         _clear_layout(self.list)
         if not clips:
-            empty = muted_label("Nada por aqui ainda. Copie um texto com Ctrl+C e ele aparece aqui."
-                                if not query else "Nada encontrado.")
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.list.addSpacing(30)
-            self.list.addWidget(empty)
-        for clip in clips[:80]:
+            title, text = (("Nada encontrado", "Tenta outra palavra.") if query else
+                           ("Nada por aqui ainda", "Copie um texto com Ctrl+C e ele aparece aqui."))
+            self.list.addWidget(EmptyState("copy", title, text, COLOURS["clipboard"]), 0, 0, 1, self.COLUMNS)
+        for i, clip in enumerate(clips[:80]):
             row = ClipRow(clip, self.accent)
             row.copy_requested.connect(self._copy)
             row.pin_requested.connect(self._pin)
             row.removed.connect(self._remove)
-            self.list.addWidget(row)
+            self.list.addWidget(row, i // self.COLUMNS, i % self.COLUMNS)
             if old and clip.id not in known:
-                fade_in(row, duration_ms=280)
-        self.list.addStretch(1)
+                arrive(row)
 
 
-class ProcessBars(QWidget):
+class ProcessBars(Living):
+    """The programs that use the most memory."""
+
     def __init__(self, accent: str, parent=None):
         super().__init__(parent)
         self.accent = QColor(accent)
         self.items: List[tuple] = []
-        self.total = 1
+        self._widths: Dict[str, float] = {}
         self.setMinimumHeight(150)
 
-    def set_items(self, items, total) -> None:
+    def set_items(self, items) -> None:
         self.items = list(items or [])
-        self.total = max(1, int(total or 1))
+        self.set_live(True)
         self.update()
 
     def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p = start_painting(self)
         if not self.items:
-            p.setPen(QColor(MUTED))
-            p.setFont(font(9.5))
-            p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, "Medindo…")
+            write(p, QRectF(self.rect()), "Medindo…", sans(15), MUTED, CENTRE)
             p.end()
             return
         top = max(rss for _, rss in self.items) or 1
-        row_h = min(30.0, self.height() / max(1, len(self.items)))
+        if all(abs(rss / top - self._widths.get(name, 0.0)) < 0.003 for name, rss in self.items):
+            self.set_live(False)
+        height = min(40.0, self.height() / len(self.items))
         for i, (name, rss) in enumerate(self.items):
-            y = i * row_h
-            p.setFont(font(9.5, QFont.Weight.Medium))
-            p.setPen(QColor(TEXT))
-            fm = QFontMetrics(p.font())
-            p.drawText(QRectF(0, y, 150, row_h - 8), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       fm.elidedText(name.replace(".exe", ""), Qt.TextElideMode.ElideRight, 146))
-            bar = QRectF(156, y + row_h / 2 - 7, max(4.0, (self.width() - 236) * rss / top), 8)
-            grad = QLinearGradient(bar.topLeft(), bar.topRight())
-            grad.setColorAt(0, self.accent.darker(120))
-            grad.setColorAt(1, self.accent.lighter(140))
+            y = i * height
+            goal = rss / top
+            width = self._widths[name] = self._widths.get(name, 0.0) + (goal - self._widths.get(name, 0.0)) * 0.1
+            write(p, QRectF(0, y, 170, height), name.replace(".exe", ""), sans(15, Weight.DemiBold), TEXT)
+            bar = QRectF(180, y + height / 2 - 5, self.width() - 180 - 90, 10)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(grad)
-            p.drawRoundedRect(bar, 4, 4)
-            p.setPen(QColor(TEXT2))
-            p.setFont(font(8.5))
-            p.drawText(QRectF(self.width() - 76, y, 76, row_h - 8),
-                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, format_bytes(rss))
+            p.setBrush(alpha("#ffffff", 0.08))
+            p.drawRoundedRect(bar, 5, 5)
+            fill = QRectF(bar.left(), bar.top(), max(10.0, bar.width() * width), 10)
+            g = QLinearGradient(bar.topLeft(), bar.topRight())
+            g.setColorAt(0, QColor(COLOURS["pc"][1]))
+            g.setColorAt(1, QColor(COLOURS["pc"][0]))
+            p.setBrush(g)
+            p.drawRoundedRect(fill, 5, 5)
+            write(p, QRectF(self.width() - 84, y, 84, height), format_bytes(rss), sans(14), TEXT2, RIGHT)
         p.end()
+
+
+class GaugeCard(Card):
+    """One reading: a ring, a number and the last few minutes as a wave."""
+
+    HISTORY = 40
+
+    def __init__(self, label: str, tones: Tuple[str, str], accent: str, parent=None):
+        super().__init__(accent, live=True, parent=parent)
+        self.label, self.tones, self.detail = label, tones, ""
+        self.goal: Optional[float] = None
+        self._value = 0.0
+        self.history: List[float] = []
+
+    def set_value(self, percent: Optional[float], detail: str = "") -> None:
+        self.goal = None if percent is None else max(0.0, min(100.0, float(percent)))
+        self.detail = detail
+        if self.goal is not None:
+            self.history = (self.history + [self.goal])[-self.HISTORY:]
+        self.set_live(True)
+        self.update()
+
+    def value(self) -> float:
+        return self.goal or 0.0
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        self._value += (self.value() - self._value) * 0.1
+        if abs(self.value() - self._value) < 0.2:
+            self.set_live(False)
+        tones = heat(self._value, self.tones)
+        if len(self.history) > 1:
+            floor, tall = r.bottom(), r.height() * 0.34
+            step = r.width() / (self.HISTORY - 1)
+            start = r.right() - step * (len(self.history) - 1)
+            points = [QPointF(start + i * step, floor - 6 - tall * v / 100) for i, v in enumerate(self.history)]
+            path = art.smooth_line(points)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(alpha(tones[0], 0.55), 2))
+            p.drawPath(path)
+            path.lineTo(r.right(), floor)
+            path.lineTo(start, floor)
+            g = QLinearGradient(0, floor - tall, 0, floor)
+            g.setColorAt(0, alpha(tones[0], 0.3))
+            g.setColorAt(1, alpha(tones[1], 0.02))
+            p.fillPath(path, g)
+        side = min(108.0, r.width() - 60)
+        box = QRectF(r.center().x() - side / 2, 22, side, side)
+        ring(p, box, self._value / 100, tones, 11)
+        write(p, box, f"{self._value:.0f}%" if self.goal is not None else "?", tight(31), TEXT, CENTRE)
+        write(p, QRectF(0, box.bottom() + 14, r.width(), 22), self.label, sans(16, Weight.Bold), TEXT, CENTRE)
+        write(p, QRectF(8, box.bottom() + 37, r.width() - 16, 20), self.detail, sans(13), TEXT2, CENTRE)
 
 
 class PcPage(Page):
     key = "pc"
 
     def __init__(self, panel):
-        super().__init__(panel)
-        self.uptime = muted_label("", wrap=False)
-        self.body.addLayout(page_header("Meu PC", "Como o seu computador está agora, ao vivo.", self.uptime))
-        gauges = Card(panel.accent.name(), glow=True)
-        g = QHBoxLayout(gauges)
-        g.setContentsMargins(10, 12, 10, 6)
+        super().__init__(panel, "Meu PC", "Como o seu computador está agora")
         self.gauges = {}
-        for key, label in (("cpu", "Processador"), ("ram", "Memória RAM"), ("gpu", "Placa de vídeo"), ("disk", "Disco")):
-            gauge = RingGauge(label, panel.accent.name())
-            g.addWidget(gauge)
+        top = QHBoxLayout()
+        top.setSpacing(GAP)
+        for key, label, tones in (("cpu", "Processador", COLOURS["pc"]), ("ram", "Memória RAM", COLOURS["tasks"]),
+                                  ("gpu", "Placa de vídeo", COLOURS["brain"]), ("disk", "Disco", COLOURS["clipboard"])):
+            gauge = GaugeCard(label, tones, panel.accent.name())
+            gauge.setFixedHeight(232)
+            top.addWidget(gauge, 1)
             self.gauges[key] = gauge
-        self.gauge_card = gauges
-        self.body.addWidget(gauges)
+        self.body.addLayout(top)
         heavy = Card(panel.accent.name())
         h = QVBoxLayout(heavy)
-        h.setContentsMargins(18, 14, 18, 14)
-        h.addWidget(section_label("Mais pesados agora"))
+        h.setContentsMargins(22, 18, 22, 16)
+        h.addWidget(card_title("Mais pesados agora"))
         self.procs = ProcessBars(panel.accent.name())
         h.addWidget(self.procs, 1)
         actions = Card(panel.accent.name())
+        actions.setFixedWidth(320)
         a = QVBoxLayout(actions)
-        a.setContentsMargins(18, 14, 18, 14)
+        a.setContentsMargins(20, 18, 20, 16)
         a.setSpacing(8)
-        a.addWidget(section_label("Ações rápidas"))
-        clean = _button("🧹  Limpar arquivos temporários")
-        clean.clicked.connect(self._clean_temp)
-        recycle = _button("🗑  Esvaziar a lixeira")
-        recycle.clicked.connect(self._empty_bin)
-        taskmgr = _button("📊  Gerenciador de tarefas")
-        taskmgr.clicked.connect(self._task_manager)
-        for btn in (clean, recycle, taskmgr):
-            btn.setStyleSheet("text-align: left; padding-left: 14px;")
-            a.addWidget(btn)
+        a.addWidget(card_title("Ações rápidas"))
+        for icon, text, tones, action in (
+                ("broom", "Limpar temporários", COLOURS["reminders"], self._clean_temp),
+                ("trash", "Esvaziar a lixeira", ("#ff7b7b", "#d92d4a"), self._empty_bin),
+                ("pc", "Gerenciador de tarefas", COLOURS["pc"], self._task_manager)):
+            row = ActionRow(icon, text, *tones)
+            row.clicked.connect(action)
+            a.addWidget(row)
         a.addStretch(1)
         self.heavy, self.actions = heavy, actions
-        row = QHBoxLayout()
-        row.setSpacing(14)
-        row.addWidget(heavy, 3)
-        row.addWidget(actions, 2)
-        self.body.addLayout(row, 1)
+        low = QHBoxLayout()
+        low.setSpacing(GAP)
+        low.addWidget(heavy, 1)
+        low.addWidget(actions)
+        self.body.addLayout(low, 1)
 
     def reveal_widgets(self):
-        return [self.gauge_card, self.heavy, self.actions]
+        return [*self.gauges.values(), self.heavy, self.actions]
 
     def set_stats(self, stats: dict) -> None:
         self.gauges["cpu"].set_value(stats.get("cpu"), "")
@@ -1970,8 +2114,8 @@ class PcPage(Page):
         else:
             self.gauges["gpu"].set_value(None, "sem dados da NVIDIA")
         self.gauges["disk"].set_value(stats.get("disk"), f"{format_bytes(stats.get('disk_total', 0) - stats.get('disk_used', 0))} livres")
-        self.uptime.setText(f"Ligado há {format_uptime(stats.get('uptime', 0))}")
-        self.procs.set_items(stats.get("top") or [], stats.get("ram_total"))
+        self.subtitle.setText(f"Ligado há {format_uptime(stats.get('uptime', 0))}")
+        self.procs.set_items(stats.get("top"))
 
     def _confirm(self, title: str, text: str) -> bool:
         return self.panel.confirm(title, text)
@@ -1998,7 +2142,7 @@ class PcPage(Page):
         from jarvis.utils.dxs_stores import empty_recycle_bin
 
         self.panel.run_job(empty_recycle_bin, lambda ok: self.panel.toast(
-            "Lixeira vazia ✓" if ok is True else "Não deu pra esvaziar a lixeira", GREEN if ok is True else RED))
+            "Lixeira vazia" if ok is True else "Não deu pra esvaziar a lixeira", GREEN if ok is True else RED))
 
     def _task_manager(self) -> None:
         import subprocess
@@ -2012,97 +2156,99 @@ class PcPage(Page):
 
 
 class ModeCard(Card):
+    """A way for Jarvis to think. The one in use is lit."""
+
     def __init__(self, panel, icon: str, title: str, text: str, active: bool, parent=None):
         super().__init__(panel.accent.name(), clickable=not active, glow=active, parent=parent)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 14, 14, 14)
-        lay.setSpacing(6)
-        head = QLabel(title)
-        head.setStyleSheet("font-size: 13px; font-weight: 700;")
-        tag = QLabel("ATIVO" if active else "")
-        tag.setStyleSheet(f"background: {GREEN}; color: #052e16; border-radius: 8px; padding: 2px 8px;"
-                          f" font-size: 9px; font-weight: 800;" if active else "")
-        lay.addLayout(_hbox(IconBadge(icon, panel.accent.name(), 30), tag, stretch_at=1))
-        lay.addWidget(head)
-        lay.addWidget(muted_label(text))
-        lay.addStretch(1)
+        self.active = active
+        if active:
+            self.tint = QColor(GREEN)
+        self.icon, self.title, self.text = icon, title, text
+        self.setFixedHeight(172)
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        app_tile(p, QRectF(18, 18, 40, 40), self.icon, *(COLOURS["brain"] if self.active else COLOURS["settings"]),
+                 lit=self._hover)
+        if self.active:
+            tag = QRectF(r.right() - 84, 24, 66, 27)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(TEXT))
+            p.drawRoundedRect(tag, 13.5, 13.5)
+            write(p, tag, "Em uso", sans(13, Weight.Bold), DARK, CENTRE)
+        write(p, QRectF(18, 70, r.width() - 36, 24), self.title, sans(17, Weight.Bold), TEXT)
+        p.setFont(sans(14))
+        p.setPen(QColor(TEXT2))
+        for i, line in enumerate(art.lay_out(self.text, sans(14), r.width() - 36, 3)):
+            p.drawText(QPointF(18, 112 + i * 20), " ".join(word for word, _, _ in line))
 
 
 class BrainPage(Page):
     key = "brain"
 
     def __init__(self, panel):
-        super().__init__(panel, scroll=True)
-        self.body.addLayout(page_header("Cérebro", "A inteligência que o Jarvis usa pra conversar e entender seus pedidos."))
-        self.banner = Card(panel.accent.name())
-        b = QHBoxLayout(self.banner)
-        b.setContentsMargins(18, 14, 18, 14)
-        self.banner_icon = IconBadge("spark", GREEN, 38)
-        self.banner_title = QLabel("")
-        self.banner_title.setStyleSheet("font-size: 14px; font-weight: 700;")
-        self.banner_text = muted_label("")
-        col = QVBoxLayout()
-        col.setSpacing(2)
-        col.addWidget(self.banner_title)
-        col.addWidget(self.banner_text)
-        b.addWidget(self.banner_icon)
-        b.addLayout(col, 1)
-        self.body.addWidget(self.banner)
-
-        self.body.addWidget(section_label("Como o Jarvis pensa"))
+        super().__init__(panel, "Cérebro", "A inteligência que o Jarvis usa pra entender seus pedidos", scroll=True)
         self.modes = QHBoxLayout()
-        self.modes.setSpacing(12)
+        self.modes.setSpacing(GAP)
         self.body.addLayout(self.modes)
 
-        self.body.addWidget(section_label("Conexão e modelos"))
         conn = Card(panel.accent.name())
         c = QGridLayout(conn)
-        c.setContentsMargins(18, 14, 18, 14)
-        c.setHorizontalSpacing(12)
-        c.setVerticalSpacing(10)
-        self.key_status = QLabel("Verificando a chave…")
-        self.key_status.setStyleSheet("font-weight: 600;")
+        c.setContentsMargins(22, 20, 22, 20)
+        c.setHorizontalSpacing(14)
+        c.setVerticalSpacing(12)
+        c.addWidget(card_title("Conexão e modelos"), 0, 0, 1, 2)
         change_key = _button("Trocar chave")
         change_key.clicked.connect(lambda: panel.hooks.call("change_groq_key"))
-        c.addWidget(self.key_status, 0, 0, 1, 2)
         c.addWidget(change_key, 0, 2)
-        c.addWidget(muted_label("Conversa", wrap=False), 1, 0)
+        self.key_status = QLabel("Verificando a chave…")
+        self.key_status.setStyleSheet("font-weight: 600;")
+        c.addWidget(self.key_status, 1, 0, 1, 3)
+        c.addWidget(muted_label("Conversa", wrap=False), 2, 0)
         self.chat_model = QComboBox()
         self.chat_model.setEditable(False)
-        c.addWidget(self.chat_model, 1, 1, 1, 2)
-        c.addWidget(muted_label("Rápido", wrap=False), 2, 0)
+        c.addWidget(self.chat_model, 2, 1, 1, 2)
+        c.addWidget(muted_label("Rápido", wrap=False), 3, 0)
         self.fast_model = QComboBox()
-        c.addWidget(self.fast_model, 2, 1, 1, 2)
+        c.addWidget(self.fast_model, 3, 1, 1, 2)
         self.save_models = _button("Salvar modelos", accent=True)
         self.save_models.setEnabled(False)
         self.save_models.clicked.connect(self._save_models)
-        c.addWidget(self.save_models, 3, 2)
+        c.addWidget(self.save_models, 4, 2)
         c.setColumnStretch(1, 1)
         self.chat_model.currentTextChanged.connect(self._models_changed)
         self.fast_model.currentTextChanged.connect(self._models_changed)
-        self.body.addWidget(conn)
         self.conn = conn
 
-        self.body.addWidget(section_label("Testar sua IA"))
         test = Card(panel.accent.name())
         t = QVBoxLayout(test)
-        t.setContentsMargins(18, 14, 18, 14)
-        t.setSpacing(8)
+        t.setContentsMargins(22, 20, 22, 20)
+        t.setSpacing(12)
+        t.addWidget(card_title("Testar sua IA"))
         self.test_input = QLineEdit()
-        self.test_input.setPlaceholderText("Escreva qualquer coisa e veja a IA responder direto")
+        self.test_input.setPlaceholderText("Escreva qualquer coisa e veja a resposta direta")
         self.test_input.returnPressed.connect(self._test)
-        send = _button("Enviar", accent=True)
+        send = IconButton("send", "Enviar", 40, panel.accent.name(), look="accent")
         send.clicked.connect(self._test)
-        t.addLayout(_hbox(self.test_input, send))
-        self.test_result = QLabel("")
+        t.addLayout(_hbox(self.test_input, send, spacing=8))
+        self.test_result = QLabel("A resposta aparece aqui, com o tempo que levou.")
         self.test_result.setWordWrap(True)
         self.test_result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.test_result.setStyleSheet(f"color: {TEXT2}; font-size: 12px;")
-        t.addWidget(self.test_result)
-        self.body.addWidget(test)
+        self.test_result.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.test_result.setStyleSheet(f"color: {TEXT2}; font-size: 14px;")
+        t.addWidget(self.test_result, 1)
+        self.test_card = test
+        row = QHBoxLayout()
+        row.setSpacing(GAP)
+        row.addWidget(conn, 1)
+        row.addWidget(test, 1)
+        self.body.addLayout(row)
         self.body.addStretch(1)
         self._models_loaded = False
         self._current = ("", "")
+
+    def reveal_widgets(self):
+        cards = [self.modes.itemAt(i).widget() for i in range(self.modes.count())]
+        return cards + [w for w in (self.conn, self.test_card) if not w.isHidden()]
 
     def on_show(self) -> None:
         cfg = self.panel.settings()
@@ -2111,16 +2257,6 @@ class BrainPage(Page):
         groq = bool(cfg is not None and uses_groq(cfg))
         provider = getattr(cfg, "llm_provider", "") if cfg is not None else ""
         self._current = (getattr(cfg, "llm_chat_model", ""), getattr(cfg, "fast_model", "")) if cfg else ("", "")
-        if groq:
-            self.banner_title.setText("Funcionando no automático grátis")
-            self.banner_text.setText("Groq na nuvem, sem custo e com respostas rápidas")
-        elif provider == "ollama":
-            self.banner_title.setText("Rodando no seu PC")
-            self.banner_text.setText("Ollama local, nada sai do computador")
-        else:
-            self.banner_title.setText("Usando a sua própria IA")
-            self.banner_text.setText(getattr(cfg, "llm_base_url", "") or "Servidor compatível com OpenAI")
-        self.banner.tint = QColor(GREEN)
         _clear_layout(self.modes)
         modes = (
             ("spark", "Automático grátis", "Groq na nuvem. Rápido e sem pagar nada; só precisa da chave grátis.", groq),
@@ -2131,7 +2267,6 @@ class BrainPage(Page):
         )
         for icon, title, text, active in modes:
             card = ModeCard(self.panel, icon, title, text, active)
-            card.setMinimumHeight(140)
             if not active:
                 card.clicked.connect(lambda: self.panel.hooks.call("open_settings"))
                 card.setToolTip("Abre as configurações completas pra trocar")
@@ -2146,7 +2281,7 @@ class BrainPage(Page):
         key = str(getattr(cfg, "llm_api_key", "") or "") if cfg is not None else ""
         base = str(getattr(cfg, "llm_base_url", "") or "") if cfg is not None else ""
         if not key:
-            self.key_status.setText("⚠️  Nenhuma chave salva")
+            self.key_status.setText("Nenhuma chave salva")
             self.key_status.setStyleSheet(f"color: {AMBER}; font-weight: 600;")
             return
 
@@ -2165,12 +2300,12 @@ class BrainPage(Page):
 
         def done(result) -> None:
             if isinstance(result, tuple) and result[0] == "ok":
-                self.key_status.setText("✓  Conectada e funcionando")
+                self.key_status.setText("Conectada e funcionando")
                 self.key_status.setStyleSheet(f"color: {GREEN}; font-weight: 600;")
             else:
                 reason = result[1] if isinstance(result, tuple) else "Não consegui testar agora."
-                self.key_status.setText(f"✗  {reason}")
-                self.key_status.setStyleSheet(f"color: {RED}; font-weight: 600;")
+                self.key_status.setText(reason)
+                self.key_status.setStyleSheet("color: #ff8b8b; font-weight: 600;")
                 self.key_status.setWordWrap(True)
 
         self.panel.run_job(check, done)
@@ -2246,11 +2381,11 @@ class BrainPage(Page):
 
         def done(result) -> None:
             if isinstance(result, Exception):
-                self.test_result.setText(f"✗  Não respondeu ({type(result).__name__}).")
+                self.test_result.setText(f"Não respondeu ({type(result).__name__}).")
                 return
             reply, seconds = result
-            self.test_result.setText(f"{reply}\n\n⚡ {seconds:.1f}s com {model}")
-            fade_in(self.test_result, duration_ms=260)
+            self.test_result.setText(f"{reply}\n\n{seconds:.1f}s com {model}")
+            arrive(self.test_result)
 
         self.panel.run_job(ask, done)
 
@@ -2261,12 +2396,12 @@ class AccentSwatches(QWidget):
     def __init__(self, current: str, parent=None):
         super().__init__(parent)
         self.current = current.lower()
-        self.setFixedHeight(40)
+        self.setFixedHeight(44)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumWidth(len(ACCENT_CHOICES) * 40)
 
     def _centre(self, i: int) -> QPointF:
-        return QPointF(20 + i * 40, 20)
+        return QPointF(20 + i * 40, 22)
 
     def mousePressEvent(self, event) -> None:
         for i, colour in enumerate(ACCENT_CHOICES):
@@ -2278,21 +2413,20 @@ class AccentSwatches(QWidget):
         super().mousePressEvent(event)
 
     def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p = start_painting(self)
         for i, colour in enumerate(ACCENT_CHOICES):
             c = self._centre(i)
             col = QColor(colour)
             if colour == self.current:
-                p.setPen(QPen(col.lighter(150), 2))
+                p.setPen(QPen(QColor(TEXT), 2.4))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(c, 16, 16)
+                p.drawEllipse(c, 18, 18)
             grad = QRadialGradient(QPointF(c.x() - 4, c.y() - 4), 16)
             grad.setColorAt(0, col.lighter(150))
             grad.setColorAt(1, col.darker(120))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(grad)
-            p.drawEllipse(c, 11, 11)
+            p.drawEllipse(c, 13, 13)
         p.end()
 
 
@@ -2301,35 +2435,57 @@ PACES = (("Calmo", 1.02), ("Normal", 0.9), ("Rápido", 0.78))
 VOICE_SAMPLE = "Oi, eu sou o Jarvis. Agora são 10:30, faz 25° e você tem 2 tarefas pra hoje."
 
 
+class AboutCard(Card):
+    """Which Jarvis this is."""
+
+    def __init__(self, panel: "DxsPanel", parent=None):
+        super().__init__(panel.accent.name(), glow=True, live=True, parent=parent)
+        self.version = panel.version
+        self.setMinimumHeight(110)
+
+    def paint_inside(self, p: QPainter, r: QRectF) -> None:
+        art.aurora(p, r, art.companions(self.accent), self.t() * 0.7, 0.25)
+        y = r.center().y()
+        art.orb(p, QPointF(64, y), 32, self.t(), art.companions(self.accent), 0.15 + 0.5 * self._hover)
+        write(p, QRectF(118, y - 25, r.width() - 130, 26), "DXS Jarvis", sans(20, Weight.Bold), TEXT)
+        write(p, QRectF(118, y + 2, r.width() - 130, 20), f"Versão {self.version}" if self.version else "Feito pra você",
+              sans(14), TEXT2)
+
+
 class SettingsPage(Page):
     key = "settings"
 
     def __init__(self, panel):
-        super().__init__(panel, scroll=True)
-        self.body.addLayout(page_header("Configurações", "Deixe o Jarvis do seu jeito."))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(14)
+        super().__init__(panel, "Configurações", "Deixe o Jarvis do seu jeito", scroll=True)
 
-        profile = self._card("Perfil")
+        profile = self._card("Você", "home", COLOURS["chat"])
         self.name = QLineEdit()
         self.name.setPlaceholderText("Como o Jarvis te chama")
         self.name.editingFinished.connect(self._save_name)
-        profile.layout().addWidget(muted_label("Seu nome na saudação do Início"))
-        profile.layout().addWidget(self.name)
+        self.city = QLineEdit()
+        self.city.setPlaceholderText("Sua cidade, ex.: Ourinhos, São Paulo")
+        self.city.editingFinished.connect(lambda: self._save_text("dxs_city", self.city, "Clima de {} a partir de agora"))
+        self.team = QLineEdit()
+        self.team.setPlaceholderText("Seu time, ex.: Corinthians")
+        self.team.editingFinished.connect(lambda: self._save_text("dxs_team", self.team, "{} aparece primeiro nos jogos"))
+        for label, field in (("Nome na saudação", self.name), ("Cidade do clima", self.city), ("Time do coração", self.team)):
+            field.setToolTip(label)
+            field.setAccessibleName(label)
+            profile.layout().addWidget(field)
         profile.layout().addStretch(1)
 
-        look = self._card("Aparência")
-        look.layout().addWidget(muted_label("Cor de destaque (ilha e painel)"))
+        look = self._card("Aparência", "spark", COLOURS["memory"])
+        look.layout().addWidget(muted_label("Cor da ilha e do painel"))
         self.swatches = AccentSwatches(panel.accent.name())
         self.swatches.chosen.connect(self._accent)
         look.layout().addWidget(self.swatches)
         self.fullscreen = Toggle(panel.accent.name())
         self.fullscreen.toggled.connect(lambda on: self._save({"notch_hide_in_fullscreen": bool(on)},
                                                               "Ilha some em tela cheia" if on else "Ilha fica em tela cheia"))
-        look.layout().addLayout(_hbox(QLabel("Esconder a ilha em jogos e vídeos"), self.fullscreen, stretch_at=1))
+        look.layout().addLayout(_hbox(QLabel("Sumir em jogos e vídeos"), self.fullscreen, stretch_at=1))
+        look.layout().addStretch(1)
 
-        voice = self._card("Voz do Jarvis")
+        voice = self._card("Voz do Jarvis", "mic", COLOURS["music"])
         self.voice_buttons: Dict[str, QPushButton] = {}
         self.pace_buttons: Dict[float, QPushButton] = {}
         for label, options, buttons in (("Quem fala", VOICES, self.voice_buttons), ("Ritmo", PACES, self.pace_buttons)):
@@ -2345,62 +2501,46 @@ class SettingsPage(Page):
             voice.layout().addLayout(row)
         voice.layout().addStretch(1)
 
-        morning = self._card("Bom dia, Jarvis")
-        self.city = QLineEdit()
-        self.city.setPlaceholderText("Sua cidade, ex.: Ourinhos, São Paulo")
-        self.city.editingFinished.connect(lambda: self._save_text("dxs_city", self.city, "Clima de {} a partir de agora"))
-        self.team = QLineEdit()
-        self.team.setPlaceholderText("Seu time, ex.: Corinthians")
-        self.team.editingFinished.connect(lambda: self._save_text("dxs_team", self.team, "{} aparece primeiro nos jogos"))
-        morning.layout().addWidget(muted_label("Cidade do clima e time do coração"))
-        morning.layout().addWidget(self.city)
-        morning.layout().addWidget(self.team)
-        try_it = _button("☀  Ver o Bom dia agora", accent=True)
-        try_it.clicked.connect(lambda: panel.hooks.call("briefing"))
-        morning.layout().addWidget(try_it)
-        morning.layout().addStretch(1)
+        links = self._card("Atalhos", "external", COLOURS["clipboard"])
+        self._rows(links, (("sun", "Ver o Bom dia agora", COLOURS["clipboard"], "briefing"),
+                           ("music", "Conectar Spotify", ("#1ed760", "#128c3e"), "connect_spotify"),
+                           ("key", "Trocar chave da IA", COLOURS["brain"], "change_groq_key")))
 
-        links = self._card("Integrações")
-        spotify = _button("🎵  Conectar Spotify")
-        spotify.clicked.connect(lambda: panel.hooks.call("connect_spotify"))
-        key = _button("🔑  Trocar chave da IA")
-        key.clicked.connect(lambda: panel.hooks.call("change_groq_key"))
-        for btn in (spotify, key):
-            btn.setStyleSheet("text-align: left; padding-left: 14px;")
-            links.layout().addWidget(btn)
-        links.layout().addStretch(1)
+        system = self._card("Sistema", "settings", COLOURS["settings"])
+        self._rows(system, (("refresh", "Procurar atualização", COLOURS["tasks"], "check_update"),
+                            ("settings", "Todas as configurações", COLOURS["settings"], "open_settings"),
+                            ("folder", "Pasta de dados", COLOURS["clipboard"], "open_data_dir"),
+                            ("power", "Reiniciar o Jarvis", ("#ff7b7b", "#d92d4a"), "restart_jarvis")))
 
-        system = self._card("Sistema")
-        buttons = (("🔄  Procurar atualização", "check_update"), ("⚙️  Todas as configurações", "open_settings"),
-                   ("📁  Pasta de dados", "open_data_dir"), ("♻️  Reiniciar o Jarvis", "restart_jarvis"))
-        for text, hook in buttons:
-            btn = _button(text)
-            btn.setStyleSheet("text-align: left; padding-left: 14px;")
-            btn.clicked.connect(lambda _c=False, h=hook: panel.hooks.call(h))
-            system.layout().addWidget(btn)
-
-        grid.addWidget(profile, 0, 0)
-        grid.addWidget(look, 0, 1)
-        grid.addWidget(voice, 1, 0)
-        grid.addWidget(morning, 1, 1)
-        grid.addWidget(links, 2, 0)
-        grid.addWidget(system, 2, 1)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        self.body.addLayout(grid)
-        self.body.addStretch(1)
-        self.cards = [profile, look, voice, morning, links, system]
+        columns = QHBoxLayout()
+        columns.setSpacing(GAP)
+        about = AboutCard(panel)
+        for cards in ((profile, links), (look, voice), (system, about)):
+            column = QVBoxLayout()
+            column.setSpacing(GAP)
+            column.addWidget(cards[0])
+            column.addWidget(cards[1], 1)
+            columns.addLayout(column, 1)
+        self.body.addLayout(columns, 1)
+        self.cards = [profile, look, system, links, voice, about]
 
     def reveal_widgets(self):
         return list(self.cards)
 
-    def _card(self, title: str) -> Card:
+    def _card(self, title: str, icon: str, colours: Tuple[str, str]) -> Card:
         card = Card(self.panel.accent.name())
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(18, 14, 18, 16)
-        lay.setSpacing(8)
-        lay.addWidget(section_label(title))
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(7)
+        lay.addLayout(_hbox(Tile(icon, colours, 34), card_title(title), spacing=12, stretch_at=2))
+        lay.addSpacing(4)
         return card
+
+    def _rows(self, card: Card, rows) -> None:
+        for icon, text, colours, hook in rows:
+            row = ActionRow(icon, text, *colours)
+            row.clicked.connect(lambda h=hook: self.panel.hooks.call(h))
+            card.layout().addWidget(row)
 
     def on_show(self) -> None:
         cfg = self.panel.settings()
@@ -2465,7 +2605,7 @@ class SettingsPage(Page):
         if _write_config({"notch_accent_colour": colour}):
             self.panel.set_accent(colour)
             self.panel.hooks.call("accent_changed", colour)
-            self.panel.toast("Cor nova aplicada ✨")
+            self.panel.toast("Cor nova aplicada")
 
 
 PAGE_CLASSES = (HomePage, ChatPage, MemoryPage, TasksPage, RemindersPage, MusicPage,
@@ -2477,6 +2617,9 @@ class DxsPanel(QWidget):
     """The DXS panel window. Open with ``toggle()`` or ``open_panel(page)``."""
 
     visibility_changed = pyqtSignal(bool)
+
+    SEED = (240.0, 40.0)   # the size of the island it grows from
+    CONTENT_AT = 0.94      # how open the glass is when the page starts to arrive
 
     def __init__(self, hooks: Optional[PanelHooks] = None, accent: str = "#8b5cf6",
                  data_dir: Optional[Path] = None, version: str = "", parent=None):
@@ -2505,32 +2648,17 @@ class DxsPanel(QWidget):
         self._auto_closed_at = 0.0
         self._modal = 0
 
-        root = QHBoxLayout(self)
-        root.setContentsMargins(SHADOW, SHADOW, SHADOW, SHADOW)
-        root.setSpacing(0)
-        self.sidebar = Sidebar(NAV_ITEMS, NAV_BOTTOM, self.accent.name())
-        self.sidebar.version = version
-        self.sidebar.selected.connect(self.show_page)
-        root.addWidget(self.sidebar)
-
-        content = QWidget()
-        self.content = content
-        col = QVBoxLayout(content)
-        col.setContentsMargins(24, 12, 22, 20)
-        col.setSpacing(6)
-        top = QHBoxLayout()
-        top.setSpacing(6)
-        top.addStretch(1)
-        self.pin_button = IconButton("pin", "Fixar aberto", 32, self.accent.name())
-        self.pin_button.clicked.connect(self._toggle_pin)
-        close = IconButton("close", "Fechar (Esc)", 32, self.accent.name())
-        close.clicked.connect(self.close_panel)
-        top.addWidget(self.pin_button)
-        top.addWidget(close)
-        col.addLayout(top)
+        self.version = version
+        self.content = QWidget(self)
+        self.content.setGeometry(SHADOW, SHADOW, PANEL_W, PANEL_H)
+        col = QVBoxLayout(self.content)
+        col.setContentsMargins(26, 20, 26, 12)
+        col.setSpacing(4)
         self.stack = QStackedWidget()
         col.addWidget(self.stack, 1)
-        root.addWidget(content, 1)
+        self.dock = Dock(NAV_ITEMS, self.accent.name())
+        self.dock.selected.connect(self.show_page)
+        col.addWidget(self.dock)
 
         self.pages: Dict[str, Page] = {}
         for cls in PAGE_CLASSES:
@@ -2538,17 +2666,27 @@ class DxsPanel(QWidget):
             self.pages[cls.key] = page
             self.stack.addWidget(page)
         self.current_key = "home"
-        self.toast_widget = Toast(content)
+
+        self.status = StatusPill(self.content)
+        self.pin_button = IconButton("pin", "Fixar aberto", 38, self.accent.name(), parent=self.content)
+        self.pin_button.clicked.connect(self._toggle_pin)
+        self.close_button = IconButton("close", "Fechar (Esc)", 38, self.accent.name(), parent=self.content)
+        self.close_button.clicked.connect(self.close_panel)
+        self._place_corner()
+        self.toast_widget = Toast(self.content)
+
+        self._opened = 0.0                   # 0: still the island, 1: the whole panel
+        self._mood = [QColor(self.accent)] * 3   # the light in the glass, drifting to the page's colours
+        self._born = _time.monotonic()
+        self._glass: Optional[QPixmap] = None
+        self._shadow: Optional[QPixmap] = None
+        self._light_timer = QTimer(self)
+        self._light_timer.setInterval(125)
+        self._light_timer.timeout.connect(self._move_light)
 
         self._open_anim = QVariantAnimation(self)
-        self._open_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._open_anim.valueChanged.connect(self._on_open_value)
         self._open_anim.finished.connect(self._on_open_finished)
-        self._slide = QVariantAnimation(self)
-        self._slide.setDuration(300)
-        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._slide.valueChanged.connect(self._on_slide_value)
-        self._base_pos = QPoint(0, 0)
 
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setInterval(2000)
@@ -2572,6 +2710,17 @@ class DxsPanel(QWidget):
             psutil.cpu_percent(interval=None)  # prime: the next reading is meaningful
         except Exception:
             pass
+
+    def _place_corner(self) -> None:
+        """Status, pin and close, on the right of every header."""
+        x = PANEL_W - 24
+        for widget in (self.close_button, self.pin_button, self.status):
+            x -= widget.width()
+            widget.move(x, 20 + (38 - widget.height()) // 2)
+            widget.raise_()
+            x -= 8
+        for page in self.pages.values():
+            page.corner.setFixedWidth(PANEL_W - 26 - x)
 
     # ── settings / paths ─────────────────────────────────────────────
     def settings(self):
@@ -2635,17 +2784,14 @@ class DxsPanel(QWidget):
 
     def open_panel(self, page: Optional[str] = None) -> None:
         self.invalidate_settings()
+        reopening = self._closing
         self._closing = False
-        self._base_pos = self._target_pos()
-        if not self.isVisible():
-            self.setWindowOpacity(0.0)
-            self.move(self._base_pos.x(), self._base_pos.y() - 18)
+        if not self.isVisible() or reopening:
+            self.move(self._target_pos())
+            self._animate(1.0, 520, QEasingCurve.Type.OutQuint)
+            self.content.setVisible(self._opened >= self.CONTENT_AT)
             self.show()
-            self._open_anim.stop()
-            self._open_anim.setDuration(300)
-            self._open_anim.setStartValue(0.0)
-            self._open_anim.setEndValue(1.0)
-            self._open_anim.start()
+            self._light_timer.start()
             self.visibility_changed.emit(True)
         self.raise_()
         self.activateWindow()
@@ -2659,25 +2805,30 @@ class DxsPanel(QWidget):
         if not self.isVisible() or self._closing:
             return
         self._closing = True
+        self.content.hide()
+        self._animate(0.0, 260, QEasingCurve.Type.InOutCubic)
+
+    def _animate(self, end: float, duration: int, curve: QEasingCurve.Type) -> None:
         self._open_anim.stop()
-        self._open_anim.setDuration(170)
-        self._open_anim.setStartValue(1.0)
-        self._open_anim.setEndValue(0.0)
+        self._open_anim.setEasingCurve(curve)
+        self._open_anim.setDuration(duration)
+        self._open_anim.setStartValue(self._opened)
+        self._open_anim.setEndValue(end)
         self._open_anim.start()
 
     def _on_open_value(self, value) -> None:
-        v = float(value)
-        self.setWindowOpacity(v)
-        self.move(self._base_pos.x(), int(self._base_pos.y() - 18 * (1 - v)))
+        self._opened = float(value)
+        if self._opened >= self.CONTENT_AT and not self._closing and self.content.isHidden():
+            self.content.show()
+            self._reveal(self.pages[self.current_key], 0.0)
+        self.update()
 
     def _on_open_finished(self) -> None:
         if self._closing:
             self._closing = False
             self.hide()
-            self.setWindowOpacity(1.0)
-            self._refresh_timer.stop()
-            self._music_timer.stop()
-            self._stats_timer.stop()
+            for timer in (self._refresh_timer, self._music_timer, self._stats_timer, self._light_timer):
+                timer.stop()
             page = self.pages.get(self.current_key)
             if page is not None:
                 page.on_hide()
@@ -2735,17 +2886,14 @@ class DxsPanel(QWidget):
             return
         if previous is not None and previous.key != key:
             previous.on_hide()
+        side = PAGE_KEYS.index(key) - PAGE_KEYS.index(self.current_key)
         self.current_key = key
         page = self.pages[key]
-        self.sidebar.set_current(key, animate=self.isVisible())
+        self.dock.set_current(key, animate=self.isVisible())
         self.stack.setCurrentWidget(page)
         page.on_show()
-        self._slide.stop()
-        self._slide.setStartValue(28.0)
-        self._slide.setEndValue(0.0)
-        self._slide.start()
-        for i, widget in enumerate(page.reveal_widgets()):
-            fade_in(widget, delay_ms=45 * i, duration_ms=300)
+        if not self.content.isHidden():
+            self._reveal(page, 46.0 if side > 0 else -46.0 if side < 0 else 0.0)
         if key in ("home", "pc"):
             self._poll_stats()
             self._stats_timer.start()
@@ -2754,10 +2902,12 @@ class DxsPanel(QWidget):
         if key in ("home", "music"):
             self._update_music()
 
-    def _on_slide_value(self, value) -> None:
-        page = self.pages.get(self.current_key)
-        if page is not None:
-            page.layout().setContentsMargins(int(float(value)), 0, 0, 0)
+    def _reveal(self, page: Page, dx: float) -> None:
+        """The tiles of a page come in one after another, from the side of its icon in the dock."""
+        for i, widget in enumerate(page.reveal_widgets()):
+            arrive(widget, delay_ms=45 * i, dx=dx, dy=0.0 if dx else 26.0)
+        if page.focus_first is not None:
+            page.focus_first.setFocus()
 
     def _periodic(self) -> None:
         self._refresh_status()
@@ -2768,13 +2918,12 @@ class DxsPanel(QWidget):
 
     def _refresh_status(self) -> None:
         state = self.hooks.call("state")
-        if state:
-            text, colour = state
-            self.sidebar.set_status(text, colour)
+        if state and self.status.set_status(*state):
+            self._place_corner()
 
     def update_badges(self) -> None:
-        self.sidebar.set_badge("tasks", len(self.task_store.pending()))
-        self.sidebar.set_badge("reminders", len(self.reminder_store.pending()))
+        self.dock.set_badge("tasks", len(self.task_store.pending()))
+        self.dock.set_badge("reminders", len(self.reminder_store.pending()))
 
     def refresh_music_soon(self) -> None:
         self._music_soon.start()
@@ -2820,7 +2969,7 @@ class DxsPanel(QWidget):
         self.busy = True
         self._conversation_changed()
         if quiet:
-            self.toast("Pedido enviado pro Jarvis 🎵")
+            self.toast("Pedido enviado pro Jarvis")
         if self.hooks.submit is None:
             self.receive_reply("O Jarvis ainda está iniciando. Tente de novo em instantes.")
             return
@@ -2828,7 +2977,7 @@ class DxsPanel(QWidget):
 
     def listen(self) -> None:
         self.hooks.call("listen")
-        self.toast("Pode falar, estou ouvindo 🎙️")
+        self.toast("Pode falar, estou ouvindo")
 
     def receive_reply(self, text: str) -> None:
         """The answer to what was typed in the panel."""
@@ -2890,7 +3039,7 @@ class DxsPanel(QWidget):
         self.accent = QColor(accent)
         self.setStyleSheet(panel_stylesheet(self.accent.name()))
         for widget in [self] + self.findChildren(QWidget):
-            if widget is self or isinstance(widget, Page):
+            if widget is self or isinstance(widget, (Page, Bubble)):
                 continue
             if isinstance(getattr(widget, "accent", None), QColor):
                 widget.accent = QColor(accent)
@@ -2898,48 +3047,58 @@ class DxsPanel(QWidget):
         self.update()
 
     def shutdown(self) -> None:
-        for timer in (self._refresh_timer, self._music_timer, self._stats_timer):
+        for timer in (self._refresh_timer, self._music_timer, self._stats_timer, self._light_timer):
             timer.stop()
         self.wait_for_jobs(3000)
 
+    # ── the glass ────────────────────────────────────────────────────
+    def _move_light(self) -> None:
+        first, second = self.dock.colours(self.current_key)
+        goal = (first, second, art.shift_hue(self.accent, -30))
+        self._mood = [art.blend(have, want, 0.24) for have, want in zip(self._mood, goal)]
+        self._glass = None
+        self.update()
+
+    def _paint_glass(self) -> QPixmap:
+        """The whole background, drawn small and scaled up: it is all soft light."""
+        scale = 5
+        small = QImage(PANEL_W // scale, PANEL_H // scale, QImage.Format.Format_RGB32)
+        r = QRectF(small.rect())
+        p = QPainter(small)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0, QColor("#120d20"))
+        g.setColorAt(1, QColor("#08060f"))
+        p.fillRect(r, g)
+        t = _time.monotonic() - self._born
+        art.aurora(p, r, self._mood, t * 0.7, 0.34)
+        art.glow(p, QPointF(r.width() * (0.8 + 0.08 * math.sin(t * 0.3)), 0), r.width() * 0.42, self._mood[0], 0.17)
+        p.end()
+        return QPixmap.fromImage(small.scaled(PANEL_W, PANEL_H, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                              Qt.TransformationMode.SmoothTransformation))
+
     def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        body = QRectF(self.rect()).adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
-        for i in range(SHADOW, 0, -2):
-            alpha = int(46 * (1 - i / SHADOW) ** 2)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(0, 0, 0, alpha))
-            grow = body.adjusted(-i, -i + 6, i, i + 6)
-            p.drawRoundedRect(grow, 24 + i, 24 + i)
-        path = QPainterPath()
-        path.addRoundedRect(body, 24, 24)
-        grad = QLinearGradient(body.topLeft(), body.bottomLeft())
-        grad.setColorAt(0, QColor("#15121e"))
-        grad.setColorAt(1, QColor("#0b0a10"))
-        p.fillPath(path, grad)
-        wash = QRadialGradient(QPointF(body.right() - 120, body.top()), 420)
-        wash.setColorAt(0, qcolor(self.accent.name(), 38))
-        wash.setColorAt(1, qcolor(self.accent.name(), 0))
-        p.fillPath(path, wash)
-        side = QPainterPath()
-        side.addRoundedRect(QRectF(body.left(), body.top(), self.sidebar.width() + 24, body.height()), 24, 24)
-        side = side.intersected(path)
-        clip = QPainterPath()
-        clip.addRect(QRectF(body.left(), body.top(), self.sidebar.width(), body.height()))
-        p.fillPath(side.intersected(clip), qcolor("white", 6))
-        sep = QLinearGradient(0, body.top(), 0, body.bottom())
-        sep.setColorAt(0, qcolor(LINE, 0))
-        sep.setColorAt(0.5, QColor(LINE))
-        sep.setColorAt(1, qcolor(LINE, 0))
-        x = body.left() + self.sidebar.width()
-        p.setPen(QPen(sep, 1))
-        p.drawLine(QPointF(x, body.top() + 20), QPointF(x, body.bottom() - 20))
-        border = QLinearGradient(body.topLeft(), body.bottomRight())
-        border.setColorAt(0, qcolor(self.accent.lighter(130).name(), 140))
-        border.setColorAt(0.5, qcolor(LINE, 200))
-        border.setColorAt(1, qcolor(self.accent.name(), 90))
-        p.setPen(QPen(border, 1.2))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(path)
+        if self._glass is None:
+            self._glass = self._paint_glass()
+        body = QRectF(SHADOW, SHADOW, PANEL_W, PANEL_H)
+        k = max(0.0, self._opened)
+        width = self.SEED[0] + (PANEL_W - self.SEED[0]) * min(1.0, k * 1.25)
+        height = self.SEED[1] + (PANEL_H - self.SEED[1]) * k
+        shown = QRectF(body.center().x() - width / 2, body.top() - 30 * (1 - k), width, height)
+        shape = art.squircle(shown, 20 + 18 * k)
+        p = start_painting(self)
+        if self._shadow is None:
+            whole = art.squircle(body, 38)
+            self._shadow = art.soft_shadow((self.width(), self.height()), whole, QColor(0, 0, 0, 190), 18)
+        if k > self.CONTENT_AT:  # nothing above the glass: the island lives there
+            p.save()
+            p.setClipRect(QRectF(0, body.top() - 6, self.width(), self.height()))
+            p.setOpacity((k - self.CONTENT_AT) / (1 - self.CONTENT_AT))
+            p.drawPixmap(-art.SHADOW_PAD, 8 - art.SHADOW_PAD, self._shadow)
+            p.restore()
+        p.setOpacity(min(1.0, k * 5))
+        p.save()
+        p.setClipPath(shape)
+        p.drawPixmap(QPointF(body.left(), shown.top()), self._glass)
+        p.restore()
+        art.glass_edge(p, shape, shown, 1.1)
         p.end()

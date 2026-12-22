@@ -1,7 +1,6 @@
-1.9.0
-- Ilha nova, desenhada do zero: uma gota de vidro que flutua no topo, com luz por dentro, a esfera do Jarvis, a hora e o clima.
-- Com musica tocando, uma segunda gota se solta da ilha com a capa girando. Quando troca de musica, ela mostra o nome.
-- Passe o mouse: relogio grande, ceu animado do clima, player com a cor da capa e cinco atalhos que crescem com o mouse.
-- Respostas chegam palavra por palavra, e ouvindo ou falando viram fitas de luz.
-- Lembretes com os botoes Feito e Daqui a 10 min.
-- Corrigido um erro que podia derrubar o app ao fechar com a janela de conversa.
+1.10.0
+- Painel novo, desenhado do zero no estilo da ilha: ele nasce da propria ilha quando voce clica.
+- Menu novo embaixo, com icones coloridos que crescem perto do mouse. Cada tela tem a sua cor de luz.
+- Inicio refeito: esfera do Jarvis, relogio com o ceu do clima, player com a cor da capa e as tarefas de hoje pra marcar ali mesmo.
+- Conversa, Tarefas, Lembretes, Musica, Copiados, Meu PC, Cerebro e Configuracoes com layout novo.
+- Lembretes com horarios prontos num clique, e Copiados em cartoes que separam link, codigo e texto.

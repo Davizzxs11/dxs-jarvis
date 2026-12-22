@@ -61,45 +61,60 @@ whole monitor, except during a reminder or a live activity.
 
 ## DXS panel (`dxs_panel.py`, `dxs_ui.py`)
 
-Clicking the island at rest, its big clock or the "Painel" shortcut (or a live reply, which opens **Conversa**)
-toggles a frameless panel just below the island. While it is open the island
-stays collapsed. It closes with Esc, the close button, a second island click
-or a click outside, unless pinned. It slides down and fades in; pages slide
-in and their cards appear one after another.
+Clicking the island at rest, its big clock or the "Painel" shortcut (or a live
+reply, which opens **Conversa**) toggles a frameless pane of the same dark
+glass just below the island, which stays at rest while the panel is open. The
+glass grows out of the island and its page arrives once it is nearly full
+size; closing folds it back. It closes with Esc, the close button, a second
+island click or a click outside, unless pinned. Nothing is painted above the
+glass, so the island stays clickable.
 
-A navigation rail (animated selection pill, hover ghost, badges for pending
-tasks and reminders, live Jarvis status) switches between:
+`dxs_ui.py` holds the widgets, drawn with the kit of the island
+(`island_art.py`) and the DXS fonts. Widgets that move derive from `Living`:
+they run only while visible, at the rate their movement needs, and gauges stop
+once they reach their value. The background is soft light, so it is painted
+small and scaled up.
 
-- **Início**: time-of-day greeting with the configured `dxs_user_name`
-  (Windows user when empty), clock, date and weather, a composer (text and
-  microphone), the last messages, the current song with controls and Spotify
-  volume, and cards for reminders, tasks and CPU/RAM.
-- **Conversa**: the panel conversation as bubbles, suggestions while empty.
-  Panel messages go through the shared chat (`ChatWindow._send_text`), so
-  they are the same conversation as voice and the chat window. Voice and
-  island exchanges are added too. The last 80 messages are kept in
-  `conversa_painel.json`.
+A dock at the bottom has one coloured tile per page, with a label and badges
+for pending tasks and reminders. Tiles swell near the mouse and hop when
+chosen, and a light slides to the current one. Each page lights the glass with
+the colours of its tile, and its cards come in from the side the dock moved
+to. Every header shows the title, the page's tools, Jarvis's live status, pin
+and close. Pages:
+
+- **Início**: greeting with the configured `dxs_user_name` (Windows user when
+  empty). Jarvis's card has the sphere, the last exchange (or suggestions) and
+  the composer, and opens Conversa. The clock sits under the living sky of the
+  current weather and opens the briefing. Below, the player with Spotify
+  volume, "Pra hoje" (next reminder and the first tasks, ticked in place) and
+  CPU/RAM rings.
+- **Conversa**: the panel conversation as bubbles, a welcome with suggestions
+  while empty. Panel messages go through the shared chat
+  (`ChatWindow._send_text`), so they are the same conversation as voice and
+  the chat window. Voice and island exchanges are added too. The last 80
+  messages are kept in `conversa_painel.json`.
 - **Memória**: the graph memory as an animated radial map (read-only
   database access), with search and node details.
 - **Tarefas**: a to-do list in `tarefas.json`, shared with the `taskList`
-  tool.
+  tool, and a ring with how much of it is done.
 - **Lembretes**: the same `reminders.json` as the `reminder` tool. The form
-  understands "10 min", "em 2 horas", "15:30", "9h" (a clock time) and
-  "amanhã às 8h".
+  has ready times and understands "10 min", "em 2 horas", "15:30", "9h" (a
+  clock time) and "amanhã às 8h". The last hour empties like a timer.
 - **Música**: big player, Spotify volume (per-app, `windows_pc`), requests
   and shortcuts sent as chat messages so the quick commands handle them.
 - **Copiados**: local history of copied text (`copiados.json`, 60 entries
-  plus pinned ones), recorded by the desktop app while
-  `dxs_clipboard_history` is on. Copies that carry a password-manager
-  "do not record" clipboard format are skipped. Click copies again.
-- **Meu PC**: CPU, RAM, NVIDIA GPU (`nvidia-smi`) and disk gauges, heaviest
-  processes, temp cleanup (files older than a day) and emptying the recycle
-  bin, both behind a confirmation.
+  plus pinned ones) as cards marked link, code or text, recorded by the
+  desktop app while `dxs_clipboard_history` is on. Copies that carry a
+  password-manager "do not record" clipboard format are skipped. Click copies
+  again.
+- **Meu PC**: CPU, RAM, NVIDIA GPU (`nvidia-smi`) and disk gauges with their
+  recent history, heaviest processes, temp cleanup (files older than a day)
+  and emptying the recycle bin, both behind a confirmation.
 - **Cérebro**: the active provider, key check, chat and fast model choice
   (saved to config, then Jarvis restarts) and a direct AI test.
-- **Configurações**: name, voice and pace, city and football team, accent colour (applied live to the panel and the
-  island), fullscreen hiding, clipboard history, Spotify, key, updates, data
-  folder and restart.
+- **Configurações**: name, weather city, football team, accent colour (applied
+  live to the panel and the island), fullscreen hiding, voice and pace,
+  briefing, Spotify, key, updates, data folder, restart and the version.
 
 The panel never talks to the daemon, Spotify or Windows itself: the tray app
 passes `PanelHooks`. The tray menu uses the same look (`style_menu`,
@@ -107,8 +122,8 @@ passes `PanelHooks`. The tray menu uses the same look (`style_menu`,
 
 ## Morning briefing (`briefing_overlay.py`, `desktop_assets/briefing/`, `jarvis/utils/briefing.py`)
 
-The weather tile and the "Meu dia" shortcut in the island, "☀ Bom dia, Jarvis" on the panel's
-Início page, the button in Configurações and the tray item open it full screen
+The weather tile and the "Meu dia" shortcut in the island, the sky card on the panel's
+Início page, "Ver o Bom dia agora" in Configurações and the tray item open it full screen
 on the monitor under the mouse. The island hides meanwhile.
 
 **Data.** `collect_briefing_data` runs every source in parallel off the UI
