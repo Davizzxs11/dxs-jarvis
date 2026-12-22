@@ -743,7 +743,7 @@ class RingGauge(QWidget):
             p.drawArc(r, 225 * 16, int(-270 * 16 * value / 100))
         p.setPen(QColor(TEXT))
         p.setFont(font(17, QFont.Weight.Bold))
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, f"{value:.0f}%" if self.available else "—")
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, f"{value:.0f}%" if self.available else "...")
         p.setFont(font(9.5, QFont.Weight.DemiBold))
         p.setPen(QColor(TEXT2))
         p.drawText(QRectF(0, r.bottom() - 6, self.width(), 18), Qt.AlignmentFlag.AlignCenter, self.label)

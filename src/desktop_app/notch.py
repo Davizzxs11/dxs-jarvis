@@ -214,44 +214,16 @@ class MusicInfo:
 # ── background workers ──────────────────────────────────────────────────
 
 class _WeatherWorker(QThread):
-    """Fetch current temperature and weather code for the detected location."""
+    """Fetch the weather for the configured city or the detected location."""
 
     done = pyqtSignal(object)
 
     def run(self):  # pragma: no cover - network
         try:
-            import requests
             from jarvis.config import load_settings
-            from jarvis.utils.location import get_location_info
+            from jarvis.utils.briefing import fetch_weather
 
-            cfg = load_settings()
-            if not getattr(cfg, "location_enabled", True):
-                self.done.emit(None)
-                return
-            info = get_location_info(
-                config_ip=cfg.location_ip_address,
-                auto_detect=cfg.location_auto_detect,
-                resolve_cgnat_public_ip=cfg.location_cgnat_resolve_public_ip,
-                location_cache_minutes=cfg.location_cache_minutes,
-            )
-            lat, lon = info.get("latitude"), info.get("longitude")
-            if lat is None or lon is None:
-                self.done.emit(None)
-                return
-            resp = requests.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={"latitude": lat, "longitude": lon,
-                        "current": "temperature_2m,weather_code,is_day"},
-                timeout=8,
-            )
-            resp.raise_for_status()
-            current = resp.json().get("current", {})
-            self.done.emit({
-                "temp": current.get("temperature_2m"),
-                "code": current.get("weather_code"),
-                "is_day": bool(current.get("is_day", 1)),
-                "city": info.get("city") or "",
-            })
+            self.done.emit(fetch_weather(load_settings()))
         except Exception as exc:
             debug_log(f"notch weather failed ({type(exc).__name__})", "desktop")
             self.done.emit(None)
@@ -464,7 +436,7 @@ class NotchWindow(QWidget):
 
         self._weather_timer = QTimer(self)
         self._weather_timer.setInterval(20 * 60 * 1000)
-        self._weather_timer.timeout.connect(self._refresh_weather)
+        self._weather_timer.timeout.connect(self.refresh_weather)
 
         self._refresh_soon = QTimer(self)
         self._refresh_soon.setSingleShot(True)
@@ -475,7 +447,7 @@ class NotchWindow(QWidget):
         self._first_poll.setSingleShot(True)
         self._first_poll.setInterval(1200)
         self._first_poll.timeout.connect(self._poll_spotify)
-        self._first_poll.timeout.connect(self._refresh_weather)
+        self._first_poll.timeout.connect(self.refresh_weather)
 
         self._pc_worker: Optional[_PcPollWorker] = None
         self._spotify_worker: Optional[_SpotifyNowWorker] = None
@@ -890,7 +862,7 @@ class NotchWindow(QWidget):
                                     Qt.TransformationMode.SmoothTransformation)
                 self._art_colour = vivid(QColor(tiny.pixel(0, 0)))
 
-    def _refresh_weather(self) -> None:
+    def refresh_weather(self) -> None:
         if self._weather_worker is not None and self._weather_worker.isRunning():
             return
         self._weather_worker = _WeatherWorker()
@@ -1255,7 +1227,7 @@ class NotchWindow(QWidget):
             stamp = when.strftime("%H:%M") if when.date() == now.date() else when.strftime("%d/%m %H:%M")
             p.setPen(QColor(COLORS["text_secondary"]))
             p.drawText(QRectF(left, y2, right - left, 26), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                       f"⏰ {stamp} · {elide(upcoming.text, 24)}")
+                       f"⏰ {stamp}  {elide(upcoming.text, 24)}")
         p.setOpacity(1.0)
         self._paint_composer(p, t)
 

@@ -59,7 +59,7 @@ CATALOGUE: List[MCPEntry] = [
     MCPEntry(
         name="chrome-devtools",
         display_name="🌐 Chrome Automation",
-        description="Control Chrome by voice — navigate pages, fill forms, click buttons, "
+        description="Control Chrome by voice, navigate pages, fill forms, click buttons, "
                     "inspect network traffic, and read console logs. Uses your existing Chrome installation",
         command="npx",
         args=["-y", "chrome-devtools-mcp@latest"],
@@ -69,7 +69,7 @@ CATALOGUE: List[MCPEntry] = [
     MCPEntry(
         name="youtube-transcript",
         display_name="📺 YouTube Transcripts",
-        description="Extract and summarise transcripts from any YouTube video — "
+        description="Extract and summarise transcripts from any YouTube video, "
                     "just paste a link and ask Jarvis about the content",
         command="npx",
         args=["-y", "@kimtaeyoon83/mcp-server-youtube-transcript"],
@@ -79,7 +79,7 @@ CATALOGUE: List[MCPEntry] = [
     MCPEntry(
         name="macos",
         display_name="🖥️ macOS Automation",
-        description="Control your Mac by voice — run AppleScript and JavaScript automations "
+        description="Control your Mac by voice, run AppleScript and JavaScript automations "
                     "to launch apps, manage windows, and automate system tasks",
         command="npx",
         args=["-y", "@steipete/macos-automator-mcp"],
@@ -91,7 +91,7 @@ CATALOGUE: List[MCPEntry] = [
     MCPEntry(
         name="github",
         display_name="🐙 GitHub",
-        description="Manage repositories, issues, pull requests, and code search — "
+        description="Manage repositories, issues, pull requests, and code search, "
                     "your coding workflow from voice",
         command="npx",
         args=["-y", "@modelcontextprotocol/server-github"],
@@ -114,7 +114,7 @@ CATALOGUE: List[MCPEntry] = [
     MCPEntry(
         name="google-maps",
         display_name="🗺️ Google Maps",
-        description="Directions, place search, distance calculations, and geocoding — "
+        description="Directions, place search, distance calculations, and geocoding, "
                     "real navigation and points of interest",
         command="npx",
         args=["-y", "@modelcontextprotocol/server-google-maps"],
@@ -139,7 +139,7 @@ CATALOGUE: List[MCPEntry] = [
         name="spotify",
         display_name="🎵 Spotify",
         description="Control music playback, search tracks, manage playlists, "
-                    "and discover new music — all by voice",
+                    "and discover new music, all by voice",
         command="npx",
         args=["-y", "mcp-spotify"],
         needs_api_key=True,
@@ -150,7 +150,7 @@ CATALOGUE: List[MCPEntry] = [
     MCPEntry(
         name="sqlite",
         display_name="🗄️ SQLite",
-        description="Query and manage SQLite databases — run SQL, inspect schemas, "
+        description="Query and manage SQLite databases, run SQL, inspect schemas, "
                     "and analyse data hands-free",
         command="npx",
         args=["-y", "@modelcontextprotocol/server-sqlite"],
@@ -159,7 +159,7 @@ CATALOGUE: List[MCPEntry] = [
     MCPEntry(
         name="whatsapp",
         display_name="💬 WhatsApp",
-        description="Search chats, send messages, share media and voice notes — "
+        description="Search chats, send messages, share media and voice notes, "
                     "all locally via WhatsApp Web bridge (QR code auth)",
         command="uvx",
         args=["whatsapp-mcp-server"],

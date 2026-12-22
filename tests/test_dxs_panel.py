@@ -225,3 +225,55 @@ class TestIslandBriefingPill:
                             Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
         island.mousePressEvent(event)
         assert started == [True]
+
+
+class TestVoiceAndMorningSettings:
+    @pytest.fixture
+    def saved(self, panel, monkeypatch):
+        from desktop_app import dxs_panel
+
+        written, voices = [], []
+        monkeypatch.setattr(dxs_panel, "_write_config", lambda values: written.append(values) or True)
+        panel.hooks.change_voice = lambda *args: voices.append(args) or True
+        panel.open_panel("settings")
+        return SimpleNamespace(page=panel.pages["settings"], written=written, voices=voices)
+
+    def test_choosing_a_voice_saves_it_and_plays_a_sample(self, saved):
+        saved.page.voice_buttons["pt_BR-cadu-medium"].click()
+        assert saved.written[-1]["tts_piper_model_path"].endswith("pt_BR-cadu-medium.onnx")
+        assert saved.voices[-1][0] == saved.written[-1]["tts_piper_model_path"]
+        saved.page.voice_buttons["pt_BR-faber-medium"].click()
+        assert saved.written[-1]["tts_piper_model_path"] is None
+
+    def test_pace_keeps_the_chosen_voice(self, saved):
+        saved.page.voice_buttons["pt_BR-jeff-medium"].click()
+        saved.page.pace_buttons[1.02].click()
+        assert saved.written[-1]["tts_piper_length_scale"] == 1.02
+        assert "jeff" in saved.written[-1]["tts_piper_model_path"]
+        assert [b.isChecked() for b in saved.page.pace_buttons.values()] == [True, False, False]
+
+    def test_city_is_saved_once(self, saved):
+        saved.page.city.setText(" Ourinhos, São Paulo ")
+        saved.page.city.editingFinished.emit()
+        assert saved.written[-1] == {"dxs_city": "Ourinhos, São Paulo"}
+
+
+def test_interface_has_no_dots_or_long_dashes():
+    """Separators the DXS edition does not use, in every text the panel can show."""
+    import ast
+    from pathlib import Path
+
+    import desktop_app
+
+    folder = Path(desktop_app.__file__).parent
+    for name in ("app", "briefing_overlay", "chat_window", "dxs_key_dialog", "dxs_panel", "dxs_ui", "notch",
+                 "spotify_connect", "update_dialog"):
+        tree = ast.parse((folder / f"{name}.py").read_text(encoding="utf-8"))
+        docs = {id(node.body[0].value) for node in ast.walk(tree)
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.body and isinstance(node.body[0], ast.Expr)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
+                assert not set(node.value) & set("\u2014\u2013\u00b7"), f"{name}.py:{node.lineno}"
+    page = folder / "desktop_assets" / "briefing"
+    assert not set((page / "briefing.js").read_text(encoding="utf-8")) & set("\u2014\u2013\u00b7")

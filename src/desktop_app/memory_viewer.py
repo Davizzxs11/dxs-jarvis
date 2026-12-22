@@ -3427,7 +3427,7 @@ def index() -> str:
                                     document.getElementById('consolidate-bar').style.width = pct + '%';
                                 } else if (msg.type === 'complete') {
                                     document.getElementById('consolidate-bar').style.width = '100%';
-                                    document.getElementById('consolidate-status').textContent = `Done — ${msg.nodes} node${msg.nodes !== 1 ? 's' : ''}, ${msg.total_before} → ${msg.total_after} lines (Δ${msg.total_delta})`;
+                                    document.getElementById('consolidate-status').textContent = `Done: ${msg.nodes} node${msg.nodes !== 1 ? 's' : ''}, ${msg.total_before} → ${msg.total_after} lines (Δ${msg.total_delta})`;
                                     document.getElementById('consolidate-actions').innerHTML = `
                                         <button class="modal-btn primary" onclick="this.closest('.modal-overlay').remove()">Done</button>
                                     `;
@@ -3571,11 +3571,11 @@ def index() -> str:
                                     } else if (msg.would_empty) {
                                         // Model wanted to empty the row; kept original instead.
                                         icon = '🛡️';
-                                        detail = 'would have emptied · kept original';
+                                        detail = 'would have emptied, kept original';
                                     } else if (msg.rewritten) {
                                         const delta = (msg.chars_before || 0) - (msg.chars_after || 0);
                                         icon = '🧹';
-                                        detail = `rewritten · ${delta} chars removed`;
+                                        detail = `rewritten, ${delta} chars removed`;
                                     } else {
                                         icon = '➖';
                                         detail = 'clean';
@@ -3589,7 +3589,7 @@ def index() -> str:
                                     // error — neither should be able to
                                     // inject markup into the modal log.
                                     const entry = document.createElement('div');
-                                    entry.textContent = `${icon} ${msg.date_utc} — ${detail}`;
+                                    entry.textContent = `${icon} ${msg.date_utc}, ${detail}`;
                                     log.appendChild(entry);
                                     log.scrollTop = log.scrollHeight;
                                     const pct = totalRows
@@ -3600,7 +3600,7 @@ def index() -> str:
                                     document.getElementById('scrub-bar').style.width = '100%';
                                     const summary = msg.rows === 0
                                         ? 'No diary entries found.'
-                                        : `Done — ${msg.rows_rewritten} of ${msg.rows} entr${msg.rows === 1 ? 'y' : 'ies'} rewritten`
+                                        : `Done: ${msg.rows_rewritten} of ${msg.rows} entr${msg.rows === 1 ? 'y' : 'ies'} rewritten`
                                           + (msg.rows_would_empty ? ` (${msg.rows_would_empty} kept original to avoid emptying)` : '');
                                     document.getElementById('scrub-status').textContent = summary;
                                     document.getElementById('scrub-actions').innerHTML = `
@@ -3628,7 +3628,7 @@ def index() -> str:
                         // in the DB (the sweep is per-row idempotent and
                         // re-running picks up where this run stopped).
                         const summary = totalRows
-                            ? `Stopped — ${processed} of ${totalRows} entr${totalRows === 1 ? 'y' : 'ies'} processed`
+                            ? `Stopped: ${processed} of ${totalRows} entr${totalRows === 1 ? 'y' : 'ies'} processed`
                             : 'Stopped before any entries were processed';
                         document.getElementById('scrub-status').textContent = summary;
                         document.getElementById('scrub-actions').innerHTML = `
@@ -3667,7 +3667,7 @@ def index() -> str:
                         both become "cooking"). Compound tags that cover clearly distinct topics are split.
                     </p>
                     <p style="color: var(--text-secondary); margin-bottom: 16px; line-height: 1.5;">
-                        Only the tags are changed — diary text is untouched. No entries are deleted.
+                        Only the tags are changed, diary text is untouched. No entries are deleted.
                         Requires the chat model to be running. Cannot be undone.
                     </p>
                     <div id="optimise-progress" style="display: none;">
@@ -3751,7 +3751,7 @@ def index() -> str:
                                                 : `${newN} tag${newN === 1 ? '' : 's'} updated`;
                                     }
                                     const entry = document.createElement('div');
-                                    entry.textContent = `${icon} ${msg.date_utc} — ${detail}`;
+                                    entry.textContent = `${icon} ${msg.date_utc}, ${detail}`;
                                     log.appendChild(entry);
                                     log.scrollTop = log.scrollHeight;
                                     const pct = totalRows
@@ -3768,11 +3768,11 @@ def index() -> str:
                                         if (msg.rows_changed > 0) {
                                             parts.push(`${msg.rows_changed} of ${msg.rows} entr${msg.rows === 1 ? 'y' : 'ies'} updated`);
                                         } else {
-                                            parts.push(`${msg.rows} entr${msg.rows === 1 ? 'y' : 'ies'} checked — all tags already optimal`);
+                                            parts.push(`${msg.rows} entr${msg.rows === 1 ? 'y' : 'ies'} checked, all tags already optimal`);
                                         }
                                         if (msg.topics_merged > 0) parts.push(`${msg.topics_merged} tag${msg.topics_merged === 1 ? '' : 's'} merged`);
                                         if (msg.topics_expanded > 0) parts.push(`${msg.topics_expanded} tag${msg.topics_expanded === 1 ? '' : 's'} split`);
-                                        summary = 'Done — ' + parts.join(', ');
+                                        summary = 'Done: ' + parts.join(', ');
                                     }
                                     document.getElementById('optimise-status').textContent = summary;
                                     document.getElementById('optimise-actions').innerHTML = `

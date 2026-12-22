@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src 'self' file:; style-src 'self' 'unsafe-inline' file:; script-src 'self' file:">
+<title>Bom dia, Jarvis</title>
+<link rel="stylesheet" href="briefing.css">
+</head>
+<body data-phase="boot">
+  <div id="aura"></div>
+  <div id="behind"></div>
+  <canvas id="gl"></canvas>
+  <div id="front"></div>
+  <div id="shade"></div>
+
+  <header>
+    <div id="clock"><b></b><span></span></div>
+    <div id="status" role="status"></div>
+    <nav>
+      <button id="b-replay" aria-label="Repetir o resumo" title="Repetir"></button>
+      <button id="b-skip" aria-label="Pular este assunto" title="Pular (seta para a direita)"></button>
+      <button id="b-mute" aria-label="Silenciar" title="Silenciar (M)"></button>
+      <button id="b-close" aria-label="Fechar" title="Fechar (Esc)"></button>
+    </nav>
+  </header>
+
+  <section id="opening" aria-hidden="true">
+    <i class="beam"></i>
+    <h1></h1>
+    <p class="who"></p>
+    <ul></ul>
+  </section>
+
+  <main id="stage"></main>
+  <section id="board"></section>
+
+  <div id="caption" aria-live="polite"></div>
+  <button id="mic" aria-label="Falar com o Jarvis" title="Falar com o Jarvis"></button>
+  <div id="line"><i></i></div>
+  <script src="briefing.js"></script>
+</body>
+</html>

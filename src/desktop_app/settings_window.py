@@ -142,6 +142,13 @@ def _build_field_metadata() -> List[FieldMeta]:
       "Feeds RSS lidos no resumo 'Bom dia, Jarvis' (um endereço por linha)",
       "dxs", "list")
 
+    f("dxs_city", "Sua cidade",
+      "Cidade do clima na ilha e no Bom dia, por exemplo 'Ourinhos, São Paulo' (vazio: detecta pela internet)",
+      "dxs", "str")
+    f("dxs_team", "Seu time",
+      "Time de futebol que aparece primeiro nos jogos do dia",
+      "dxs", "str")
+
     # --- LLM & AI Models ---
     model_choices = [(mid, info["name"]) for mid, info in SUPPORTED_CHAT_MODELS.items()]
     f("ollama_chat_model", "Chat Model", "Primary LLM for conversations",
@@ -245,7 +252,7 @@ def _build_field_metadata() -> List[FieldMeta]:
       "chatterbox", "choice",
       choices=[("cuda", "CUDA (GPU)"), ("auto", "Auto"), ("cpu", "CPU")])
     f("tts_chatterbox_exaggeration", "Exaggeration",
-      "Emotion exaggeration (0.0–1.0+)",
+      "Emotion exaggeration (0.0 to 1.0+)",
       "chatterbox", "float", min_val=0.0, max_val=2.0, step=0.05)
     f("tts_chatterbox_cfg_weight", "CFG Weight",
       "Quality/speed trade-off",
@@ -271,7 +278,7 @@ def _build_field_metadata() -> List[FieldMeta]:
       "Primary wake word to activate Jarvis",
       "wake", "str")
     f("wake_fuzzy_ratio", "Fuzzy Match Ratio",
-      "How loosely to match the wake word (0.0–1.0)",
+      "How loosely to match the wake word (0.0 to 1.0)",
       "wake", "float", min_val=0.5, max_val=1.0, step=0.01)
     # --- Whisper ---
     f("whisper_model", "Model Size",
@@ -770,7 +777,7 @@ class SettingsWindow(QDialog):
 
         # Header
         desc = QLabel(
-            "MCP (Model Context Protocol) servers give Jarvis extra tools — "
+            "MCP (Model Context Protocol) servers give Jarvis extra tools, "
             "file access, web search, databases, and more."
         )
         desc.setWordWrap(True)

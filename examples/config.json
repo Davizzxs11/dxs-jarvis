@@ -28,10 +28,10 @@
   "tts_chatterbox_cfg_weight": 0.5,
   "tts_piper_model_path": null,
   "tts_piper_speaker": null,
-  "tts_piper_length_scale": 0.65,
-  "tts_piper_noise_scale": 0.8,
-  "tts_piper_noise_w": 1.0,
-  "tts_piper_sentence_silence": 0.2,
+  "tts_piper_length_scale": 0.9,
+  "tts_piper_noise_scale": 0.6,
+  "tts_piper_noise_w": 0.7,
+  "tts_piper_sentence_silence": 0.28,
   "voice_device": null,
   "sample_rate": 16000,
   "voice_min_energy": 0.02,
@@ -132,7 +132,11 @@
   "dxs_clipboard_history": true,
   "dxs_news_feeds": [
     "https://olhardigital.com.br/feed/",
+    "https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml",
+    "https://tecnoblog.net/feed/",
     "https://g1.globo.com/rss/g1/tecnologia/",
     "https://rss.tecmundo.com.br/feed"
-  ]
+  ],
+  "dxs_city": "",
+  "dxs_team": ""
 }

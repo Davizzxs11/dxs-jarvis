@@ -1858,7 +1858,7 @@ class VoiceListener(threading.Thread):
                     debug_log("microphone permission check timed out after 5s", "voice")
                     print("  ⚠️  Microphone permission check timed out", flush=True)
                     print("     This may indicate Windows is blocking microphone access.", flush=True)
-                    print("     Continuing anyway — voice input may not work.", flush=True)
+                    print("     Continuing anyway, voice input may not work.", flush=True)
                 elif mic_error[0] is not None:
                     e = mic_error[0]
                     error_str = str(e).lower()

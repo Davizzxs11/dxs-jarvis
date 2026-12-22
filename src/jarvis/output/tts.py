@@ -12,6 +12,7 @@ import re
 import sys
 import time
 import warnings
+from collections import OrderedDict
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional, Callable
@@ -27,6 +28,8 @@ from ..utils.audio_lock import portaudio_lock
 # Default voice model for automatic download
 # pt_BR-faber-medium: Brazilian Portuguese male voice, ~60MB (DXS default)
 PIPER_DEFAULT_VOICE = "pt_BR-faber-medium"
+PIPER_PREPARED_LIMIT = 4
+LEVELS_PER_SECOND = 25
 _PIPER_DOWNLOAD_MAX_RETRIES = 4
 PIPER_VOICE_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
 
@@ -41,6 +44,11 @@ def _get_piper_models_dir() -> Path:
 def _get_default_piper_model_path() -> str:
     """Get the path to the default Piper voice model."""
     return str(_get_piper_models_dir() / f"{PIPER_DEFAULT_VOICE}.onnx")
+
+
+def piper_voice_path(voice_name: str) -> str:
+    """Where a Piper voice lives; a missing one is downloaded on first use."""
+    return str(_get_piper_models_dir() / f"{voice_name}.onnx")
 
 
 def _download_piper_file(url, target_path, desc, log, progress_callback):
@@ -894,6 +902,82 @@ class PiperTTS(_QueuedSpeech):
         self._audio_stream = None
         self._audio_lock = threading.Lock()
 
+        # One synthesis at a time; sentences rendered ahead wait here
+        self._synthesis_lock = threading.Lock()
+        self._prepared: "OrderedDict[str, object]" = OrderedDict()
+        self.last_levels: list = []
+
+    def set_voice(self, model_path: Optional[str], length_scale: float) -> None:
+        """Change the voice or the pace; the next sentence loads the new model."""
+        with self._synthesis_lock, self._init_lock:
+            if model_path != self.model_path:
+                self.model_path = model_path
+                self._voice = None
+                self._initialized = False
+                self._init_error = None
+            self.length_scale = length_scale
+            self._prepared.clear()
+
+    def prepare(self, text: str) -> None:
+        """Render a sentence ahead of time so it starts without a gap."""
+        text = _preprocess_for_speech(text or "")
+        if not self.enabled or not text.strip() or text in self._prepared:
+            return
+
+        def work() -> None:
+            try:
+                if self._ensure_initialized():
+                    audio = self._synthesise(text)
+                    if audio is not None:
+                        self._prepared[text] = audio
+                        while len(self._prepared) > PIPER_PREPARED_LIMIT:
+                            self._prepared.popitem(last=False)
+            except Exception as exc:
+                debug_log(f"Piper prepare failed ({type(exc).__name__})", "tts")
+
+        threading.Thread(target=work, name="piper-prepare", daemon=True).start()
+
+    def _synthesise(self, text: str, cancelled: Optional[Callable[[], bool]] = None):
+        """Text to int16 samples with a pause between sentences, or None if cancelled."""
+        import numpy as np
+        from piper.config import SynthesisConfig
+
+        with self._synthesis_lock:
+            voice = self._voice
+            if voice is None:
+                return None
+            language = getattr(getattr(voice, "config", None), "espeak_voice", "")
+            if isinstance(language, str) and language.lower().startswith("pt"):
+                from .speech_pt import speakable_pt
+                text = speakable_pt(text)
+            syn_config = SynthesisConfig(
+                speaker_id=self.speaker,
+                length_scale=self.length_scale,
+                noise_scale=self.noise_scale,
+                noise_w_scale=self.noise_w,
+            )
+            pause = np.zeros(int(self.sentence_silence * self._sample_rate), dtype=np.int16)
+            pieces = []
+            for chunk in voice.synthesize(text, syn_config):
+                if cancelled is not None and cancelled():
+                    return None
+                if pieces and len(pause):
+                    pieces.append(pause)
+                pieces.append(chunk.audio_int16_array)
+        return np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.int16)
+
+    def _measure_levels(self, audio) -> list:
+        """Loudness from 0 to 1, ``LEVELS_PER_SECOND`` times a second."""
+        import numpy as np
+
+        step = max(1, self._sample_rate // LEVELS_PER_SECOND)
+        usable = len(audio) // step * step
+        if not usable:
+            return []
+        rms = np.sqrt(np.mean(audio[:usable].reshape(-1, step).astype(np.float32) ** 2, axis=1))
+        peak = float(rms.max()) or 1.0
+        return [round(float(v) / peak, 2) for v in rms]
+
     def _ensure_initialized(self) -> bool:
         """Initialize Piper voice model. Returns True if successful.
 
@@ -1018,32 +1102,14 @@ class PiperTTS(_QueuedSpeech):
                 debug_log("Piper TTS interrupted before synthesis", "tts")
                 return False
 
-            # Synthesize audio - synthesize() returns an iterable of AudioChunks
-            from piper.config import SynthesisConfig
-            syn_config = SynthesisConfig(
-                speaker_id=self.speaker,
-                length_scale=self.length_scale,
-                noise_scale=self.noise_scale,
-                noise_w_scale=self.noise_w,
-            )
-            audio_chunks = []
-            for chunk in self._voice.synthesize(text, syn_config):
-                if self._should_interrupt.is_set():
-                    debug_log("Piper TTS interrupted during synthesis", "tts")
-                    return False
-                audio_chunks.append(chunk.audio_int16_array)
+            full_audio = self._prepared.pop(text, None)
+            if full_audio is None:
+                full_audio = self._synthesise(text, self._should_interrupt.is_set)
 
             # Check for interruption after synthesis
-            if self._should_interrupt.is_set():
-                debug_log("Piper TTS interrupted after synthesis", "tts")
+            if full_audio is None or self._should_interrupt.is_set():
+                debug_log("Piper TTS interrupted during synthesis", "tts")
                 return False
-
-            # Concatenate all audio chunks
-            if not audio_chunks:
-                debug_log("Piper TTS: no audio chunks generated", "tts")
-                return False
-
-            full_audio = np.concatenate(audio_chunks)
 
             if len(full_audio) == 0:
                 debug_log("Piper TTS: no audio generated", "tts")
@@ -1055,11 +1121,13 @@ class PiperTTS(_QueuedSpeech):
 
             # Notify listener of exact duration for precise echo detection
             if request.duration_callback is not None:
+                self.last_levels = self._measure_levels(full_audio)
                 _call_speech_callback(request.duration_callback, (exact_duration,), 'duration')
 
-            # Play audio with streaming for interruption support
+            # Play audio with streaming for interruption support. A generous
+            # device buffer keeps the voice from crackling on a busy PC;
+            # interrupt() aborts the stream, so it still stops at once.
             play_position = [0]
-            blocksize = 1024  # Small blocks for responsive interruption
 
             drained = threading.Event()
             callback_failed = threading.Event()
@@ -1095,7 +1163,8 @@ class PiperTTS(_QueuedSpeech):
                         samplerate=self._sample_rate,
                         channels=1,
                         dtype='int16',
-                        blocksize=blocksize,
+                        blocksize=0,
+                        latency='high',
                         callback=audio_callback,
                     )
                 if not self._begin_playback(request, exact_duration):

@@ -19,14 +19,14 @@ SUPPORTED_CHAT_MODELS: Dict[str, Dict[str, str]] = {
     "gemma4:e2b": {
         "openai_id": "google/gemma-4-E2B-it",
         "name": "Gemma 4 E2B (Low memory)",
-        "description": "Fast, multimodal, effective 2B — a little dumb, occasionally fumbles tool calls; ~7.2GB download",
+        "description": "Fast, multimodal, effective 2B, a little dumb, occasionally fumbles tool calls; ~7.2GB download",
         "size": "~7.2GB",
         "vram": "8GB+",
     },
     "gemma4:e4b": {
         "openai_id": "google/gemma-4-E4B-it",
         "name": "Gemma 4 E4B (Default)",
-        "description": "Smarter tool use and reasoning, multimodal, effective 4B — ~9.6GB download",
+        "description": "Smarter tool use and reasoning, multimodal, effective 4B, ~9.6GB download",
         "size": "~9.6GB",
         "vram": "16GB+",
     },
@@ -314,6 +314,8 @@ class Settings:
     dxs_user_name: str
     dxs_clipboard_history: bool
     dxs_news_feeds: list
+    dxs_city: str
+    dxs_team: str
 
 
 
@@ -618,10 +620,10 @@ def get_default_config() -> Dict[str, Any]:
         # Piper TTS
         "tts_piper_model_path": None,  # Path to .onnx voice model
         "tts_piper_speaker": None,  # Speaker ID for multi-speaker models
-        "tts_piper_length_scale": 0.65,  # Speed: <1.0 faster, >1.0 slower (0.65 = ~30% faster)
-        "tts_piper_noise_scale": 0.8,  # Audio variation (higher = more expressive)
-        "tts_piper_noise_w": 1.0,  # Phoneme width variation (higher = more lively)
-        "tts_piper_sentence_silence": 0.2,  # Post-sentence silence in seconds
+        "tts_piper_length_scale": 0.9,  # Speed: <1.0 faster, >1.0 slower
+        "tts_piper_noise_scale": 0.6,  # Audio variation (higher = more expressive)
+        "tts_piper_noise_w": 0.7,  # Phoneme width variation (higher = less regular)
+        "tts_piper_sentence_silence": 0.28,  # Post-sentence silence in seconds
 
         # Voice Input & Audio
         "voice_device": None,
@@ -751,9 +753,13 @@ def get_default_config() -> Dict[str, Any]:
         "dxs_clipboard_history": True,  # Keep a local history of copied text
         "dxs_news_feeds": [  # RSS/Atom feeds read in the "Bom dia" briefing
             "https://olhardigital.com.br/feed/",
+            "https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml",
+            "https://tecnoblog.net/feed/",
             "https://g1.globo.com/rss/g1/tecnologia/",
             "https://rss.tecmundo.com.br/feed",
         ],
+        "dxs_city": "",  # City for the weather, e.g. "Ourinhos, São Paulo" (empty: detected)
+        "dxs_team": "",  # Football team mentioned first in the briefing
     }
 
 
@@ -863,10 +869,10 @@ def load_settings() -> Settings:
         tts_piper_speaker = None if tts_piper_speaker_val in (None, "", "null") else int(tts_piper_speaker_val)
     except Exception:
         tts_piper_speaker = None
-    tts_piper_length_scale = float(merged.get("tts_piper_length_scale", 0.65))
-    tts_piper_noise_scale = float(merged.get("tts_piper_noise_scale", 0.8))
-    tts_piper_noise_w = float(merged.get("tts_piper_noise_w", 1.0))
-    tts_piper_sentence_silence = float(merged.get("tts_piper_sentence_silence", 0.2))
+    tts_piper_length_scale = float(merged.get("tts_piper_length_scale", 0.9))
+    tts_piper_noise_scale = float(merged.get("tts_piper_noise_scale", 0.6))
+    tts_piper_noise_w = float(merged.get("tts_piper_noise_w", 0.7))
+    tts_piper_sentence_silence = float(merged.get("tts_piper_sentence_silence", 0.28))
 
     voice_device_val = merged.get("voice_device")
     voice_device = None if voice_device_val in (None, "", "default", "system") else str(voice_device_val)
@@ -1129,4 +1135,6 @@ def load_settings() -> Settings:
         dxs_user_name=str(merged.get("dxs_user_name", "") or "").strip()[:40],
         dxs_clipboard_history=bool(merged.get("dxs_clipboard_history", True)),
         dxs_news_feeds=_parse_news_feeds(merged.get("dxs_news_feeds")),
+        dxs_city=str(merged.get("dxs_city", "") or "").strip()[:80],
+        dxs_team=str(merged.get("dxs_team", "") or "").strip()[:40],
     )

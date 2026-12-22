@@ -1242,7 +1242,7 @@ class OpenAICompatiblePage(ScrollableWizardPage):
         form.addWidget(self._openai_link_cb)
 
         # Fast model selector: label + combo stored for visibility toggling
-        self._fast_label = QLabel("Fast model · voice & tools")
+        self._fast_label = QLabel("Fast model: voice & tools")
         self._fast_label.setStyleSheet("font-size: 13px; font-weight: bold;")
         form.addWidget(self._fast_label)
         self._fast_model_combo = QComboBox()
@@ -1603,11 +1603,11 @@ class OpenAICompatiblePage(ScrollableWizardPage):
         base = (self._base_url_input.text() or "").strip()
         if base and chat:
             self._connect_status.setText(
-                f"✅ Connected — {len(models)} model(s). Checking {chat}…")
+                f"✅ Connected, {len(models)} model(s). Checking {chat}…")
             self._start_capability_probe()
         else:
             self._connect_btn.setEnabled(True)
-            self._connect_status.setText(f"✅ Connected — {len(models)} model(s) found.")
+            self._connect_status.setText(f"✅ Connected, {len(models)} model(s) found.")
         self.completeChanged.emit()
 
     def _start_capability_probe(self):
@@ -1672,7 +1672,7 @@ class OpenAICompatiblePage(ScrollableWizardPage):
         combo.blockSignals(True)
         combo.clear()
         if blank:
-            combo.addItem("")  # "(none)" — embeddings optional
+            combo.addItem("")  # "(none)", embeddings optional
         for it in items:
             combo.addItem(it)
         combo.setCurrentText(current or default)
@@ -1724,7 +1724,7 @@ class OpenAICompatiblePage(ScrollableWizardPage):
             self._base_url_input.setText(url)
         if len(found) == 1:
             self._connect_status.setText(
-                f"🔍 Found {label} at {url} — click Connect to load its models.")
+                f"🔍 Found {label} at {url}, click Connect to load its models.")
         else:
             names = ", ".join(l for l, _ in found)
             self._connect_status.setText(
@@ -2143,7 +2143,7 @@ class OllamaServerPage(ScrollableWizardPage):
 
 
 class ModelsPage(ScrollableWizardPage):
-    """Page for installing required AI models — dual-category (fast + chat)."""
+    """Page for installing required AI models, dual-category (fast + chat)."""
 
     MODEL_OPTIONS = SUPPORTED_CHAT_MODELS
     _ALL_MODELS = MODEL_OPTIONS
@@ -2232,7 +2232,7 @@ class ModelsPage(ScrollableWizardPage):
         self._chat_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for mid in self._ALL_MODELS:
             info = self._ALL_MODELS[mid]
-            self._chat_combo.addItem(f"{info['name']}  •  VRAM: {info['vram']}", mid)
+            self._chat_combo.addItem(f"{info['name']}  (VRAM: {info['vram']})", mid)
         self._chat_combo.setCurrentIndex(self._chat_combo.findData(self._chat_model))
         self._chat_combo.currentIndexChanged.connect(self._on_chat_combo_changed)
         card_layout.addWidget(self._chat_combo)
@@ -2251,7 +2251,7 @@ class ModelsPage(ScrollableWizardPage):
         self._fast_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for mid in self._FAST_MODEL_IDS:
             info = self._ALL_MODELS[mid]
-            self._fast_combo.addItem(f"{info['name']}  •  VRAM: {info['vram']}", mid)
+            self._fast_combo.addItem(f"{info['name']}  (VRAM: {info['vram']})", mid)
         self._fast_combo.setCurrentIndex(self._fast_combo.findData(self._fast_model))
         self._fast_combo.currentIndexChanged.connect(self._on_fast_combo_changed)
         card_layout.addWidget(self._fast_combo)
@@ -2340,15 +2340,15 @@ class ModelsPage(ScrollableWizardPage):
         self._update_models_display()
 
     def _build_linked_view(self):
-        """No-op — kept for backward compat. Selection uses dropdowns."""
+        """No-op, kept for backward compat. Selection uses dropdowns."""
         pass
 
     def _build_unlinked_view(self):
-        """No-op — kept for backward compat. Selection uses dropdowns."""
+        """No-op, kept for backward compat. Selection uses dropdowns."""
         pass
 
     def _make_button(self, info, compact=False):
-        """No-op — kept for backward compat. Selection uses dropdowns."""
+        """No-op, kept for backward compat. Selection uses dropdowns."""
         pass
 
     def _on_link_toggled(self, linked):
@@ -2360,7 +2360,7 @@ class ModelsPage(ScrollableWizardPage):
         self._update_models_display()
 
     def _on_linked_selected(self, mid):
-        """No-op — selection uses dropdowns."""
+        """No-op, selection uses dropdowns."""
         pass
 
     def _on_fast_combo_changed(self, idx):
@@ -2427,7 +2427,7 @@ class ModelsPage(ScrollableWizardPage):
         cv = required_vram_mb(self._chat_model) or 0
         if self._linked or self._fast_model == self._chat_model:
             total = cv + overhead
-            detail = f"(chat {cv // 1024} GB + embed+whisper {overhead // 1024} GB — shared VRAM)"
+            detail = f"(chat {cv // 1024} GB + embed+whisper {overhead // 1024} GB, shared VRAM)"
         else:
             total = fv + cv + overhead
             detail = (f"(fast {fv // 1024} GB + chat {cv // 1024} GB "
@@ -3040,7 +3040,7 @@ class WhisperSetupPage(ScrollableWizardPage):
         for model_id, name, file_size, ram, desc in options:
             if model_id == self._selected_whisper_model:
                 lang_note = "English only" if self._is_english_only else "99 languages"
-                self._model_info_label.setText(f"Selected: {name} ({file_size}, {ram}) — {desc} [{lang_note}]")
+                self._model_info_label.setText(f"Selected: {name} ({file_size}, {ram}), {desc} [{lang_note}]")
                 break
 
     def _create_status_row(self, label_text: str, status_text: str) -> QWidget:
@@ -3610,7 +3610,7 @@ class DictationPage(ScrollableWizardPage):
 
         filler_note = QLabel(
             "Uses your chat model to clean up dictation output. "
-            "Adds a small delay (~1–3 s) after each dictation."
+            "Adds a small delay (1 to 3 s) after each dictation."
         )
         filler_note.setWordWrap(True)
         filler_note.setStyleSheet("color: #71717a; font-size: 12px; margin-left: 28px;")
@@ -3752,7 +3752,7 @@ class MCPPage(ScrollableWizardPage):
 
         subtitle = QLabel(
             "MCP (Model Context Protocol) servers give Jarvis extra abilities. "
-            "Select any you'd like to enable — you can always change these later in Settings."
+            "Select any you'd like to enable, you can always change these later in Settings."
         )
         subtitle.setObjectName("subtitle")
         subtitle.setWordWrap(True)
@@ -3916,7 +3916,7 @@ class SearchProvidersPage(ScrollableWizardPage):
         subtitle = QLabel(
             "Jarvis uses DuckDuckGo for web search. When DuckDuckGo blocks a "
             "request or has nothing useful, these optional fallbacks keep "
-            "answers flowing — all off by default except Wikipedia."
+            "answers flowing, all off by default except Wikipedia."
         )
         subtitle.setObjectName("subtitle")
         subtitle.setWordWrap(True)
@@ -4104,7 +4104,7 @@ class CompletePage(ScrollableWizardPage):
 
         tips = QLabel(
             "• Say your wake word (e.g. 'Jarvis') anywhere in your sentence to activate the assistant\n"
-            "• After Jarvis replies, speak your follow-up — no need to repeat the wake word\n"
+            "• After Jarvis replies, speak your follow-up, no need to repeat the wake word\n"
             "• Jarvis will appear in your system tray (menu bar on macOS)\n"
             "• Right-click the tray icon to access settings and controls\n"
             "• View logs by clicking '📝 View Logs' in the tray menu"
@@ -4114,7 +4114,7 @@ class CompletePage(ScrollableWizardPage):
         card_layout.addWidget(tips)
 
         # Memory viewer tip with special styling
-        brain_tip = QLabel("🧠  Peek inside Jarvis's brain — open the Memory Viewer to see what he remembers")
+        brain_tip = QLabel("🧠  Peek inside Jarvis's brain, open the Memory Viewer to see what he remembers")
         brain_tip.setWordWrap(True)
         brain_tip.setStyleSheet("""
             background: qlineargradient(x1:0, y1:0, x2:1, y2:0,

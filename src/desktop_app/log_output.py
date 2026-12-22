@@ -24,8 +24,8 @@ def parse_progress(text: str):
         detail = match[3]
         timing = _TIMING.fullmatch(detail)
         if timing:
-            remaining = f" · {timing[3]} remaining" if timing[3] != '?' else ''
-            detail = f"{timing[1]} · {timing[4]}{remaining}"
+            remaining = f", {timing[3]} remaining" if timing[3] != '?' else ''
+            detail = f"{timing[1]}, {timing[4]}{remaining}"
         return DownloadProgress(match[1].strip().removeprefix('📥 '), int(match[2]), detail)
     match = _UNKNOWN_PROGRESS.fullmatch(text.strip())
     if match:

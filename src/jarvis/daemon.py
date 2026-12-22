@@ -180,6 +180,21 @@ def handle_dxs_listen_stdin_line(line: str) -> bool:
 DXS_SPEAK_IPC_PREFIX = "__DXS_SPEAK__:"
 DXS_HUSH_IPC_PREFIX = "__DXS_HUSH__"
 DXS_SPOKE_PREFIX = "__DXS_SPOKE__:"
+DXS_PREPARE_IPC_PREFIX = "__DXS_PREPARE__:"
+DXS_VOICE_IPC_PREFIX = "__DXS_VOICE__:"
+
+
+def _prepare_dxs_line(payload: dict) -> None:
+    prepare = getattr(_global_tts_engine, "prepare", None)
+    if prepare is not None:
+        prepare(str(payload.get("text") or ""))
+
+
+def _change_dxs_voice(payload: dict) -> None:
+    set_voice = getattr(_global_tts_engine, "set_voice", None)
+    if set_voice is not None:
+        set_voice(payload.get("model_path") or None, float(payload.get("length_scale") or 0.9))
+        debug_log("dxs voice changed", "tts")
 
 
 def handle_dxs_speak_stdin_line(line: str) -> bool:
@@ -187,9 +202,20 @@ def handle_dxs_speak_stdin_line(line: str) -> bool:
 
     ``__DXS_SPEAK__:{"id": "...", "text": "..."}`` speaks the text and prints
     ``__DXS_SPOKE__:{"id": "...", "outcome": "completed"}`` when the voice
-    finishes, is interrupted or cannot speak. ``__DXS_HUSH__`` stops it.
+    finishes, is interrupted or cannot speak. Before that, when the audio is
+    ready, it prints the outcome ``started`` with the exact ``seconds`` and the
+    loudness ``levels``. ``__DXS_HUSH__`` stops the voice,
+    ``__DXS_PREPARE__:{"text"}`` renders a line ahead of time and
+    ``__DXS_VOICE__:{"model_path", "length_scale"}`` changes voice and pace.
     """
     stripped = line.strip()
+    for prefix, action in ((DXS_PREPARE_IPC_PREFIX, _prepare_dxs_line), (DXS_VOICE_IPC_PREFIX, _change_dxs_voice)):
+        if stripped.startswith(prefix):
+            try:
+                action(json.loads(stripped[len(prefix):]))
+            except Exception as exc:
+                debug_log(f"dxs voice request failed ({type(exc).__name__})", "tts")
+            return True
     if stripped == DXS_HUSH_IPC_PREFIX:
         tts = _global_tts_engine
         if tts is not None:
@@ -210,11 +236,16 @@ def handle_dxs_speak_stdin_line(line: str) -> bool:
         print(DXS_SPOKE_PREFIX + json.dumps({"id": speech_id, "outcome": outcome}), flush=True)
 
     tts = _global_tts_engine
+
+    def started(seconds: float) -> None:
+        print(DXS_SPOKE_PREFIX + json.dumps({"id": speech_id, "outcome": "started", "seconds": round(seconds, 2),
+                                             "levels": getattr(tts, "last_levels", [])}), flush=True)
+
     if tts is None or not getattr(tts, "enabled", True) or not text.strip():
         report("unavailable")
         return True
     try:
-        tts.speak(text, terminal_callback=report)
+        tts.speak(text, duration_callback=started, terminal_callback=report)
         debug_log(f"dxs briefing line queued ({len(text)} chars)", "tts")
     except Exception as exc:
         debug_log(f"dxs speak failed ({type(exc).__name__})", "tts")

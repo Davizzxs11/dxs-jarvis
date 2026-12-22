@@ -198,6 +198,8 @@ class PanelHooks:
         self.accent_changed: Optional[Callable[[str], None]] = None
         self.settings: Optional[Callable[[], Any]] = None         # loads Settings
         self.briefing: Optional[Callable[[], None]] = None        # "Bom dia, Jarvis"
+        self.change_voice: Optional[Callable[[Optional[str], float, str], bool]] = None  # (model, pace, sample)
+        self.weather_changed: Optional[Callable[[], None]] = None
         for key, value in kwargs.items():
             setattr(self, key, value)
 
@@ -572,7 +574,7 @@ class MusicCard(Card):
             duration = info.duration_ms or 0
             self.progress.set_value(100.0 * pos / duration if duration else 0)
             self.elapsed.setText(format_ms(pos))
-            self.total.setText(format_ms(duration) if duration else "–:––")
+            self.total.setText(format_ms(duration) if duration else "--:--")
         self.play.set_icon("pause" if playing else "play")
         self.update()
 
@@ -619,7 +621,7 @@ class PcMiniCard(Card):
             name = muted_label(label, wrap=False)
             name.setFixedWidth(30)
             bar = MiniBar(panel.accent.name())
-            value = QLabel("–")
+            value = QLabel("...")
             value.setStyleSheet("font-size: 12px; font-weight: 600;")
             value.setFixedWidth(38)
             value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -831,12 +833,12 @@ class HomePage(Page):
         date = format_date_pt(now)
         weather = self.panel.hooks.call("weather")
         if weather and weather.get("temp") is not None:
-            date += f"  ·  {weather_symbol(weather.get('code'), weather.get('is_day', True))} {round(float(weather['temp']))}°"
+            date += f"   {weather_symbol(weather.get('code'), weather.get('is_day', True))} {round(float(weather['temp']))}°"
         self.date.setText(date)
         pending = self.panel.reminder_store.pending()
         if pending:
             nxt = pending[0]
-            self.reminders.set_values(str(len(pending)), f"Próximo: {nxt.due_dt:%H:%M} · {nxt.text}")
+            self.reminders.set_values(str(len(pending)), f"Próximo: {nxt.due_dt:%H:%M}, {nxt.text}")
         else:
             self.reminders.set_values("0", "Nada agendado")
         tasks = self.panel.task_store.pending()
@@ -1260,7 +1262,7 @@ class MemoryPage(Page):
         self.d_name.setText("Você" if depth == 0 else node.get("name") or "")
         self.d_desc.setText(node.get("description") or "")
         uses = int(node.get("access_count") or 0)
-        self.d_meta.setText(f"Usado {uses} vez{'es' if uses != 1 else ''} · {time_ago(str(node.get('last_accessed') or '')[:19])}")
+        self.d_meta.setText(f"Usado {uses} vez{'es' if uses != 1 else ''}, {time_ago(str(node.get('last_accessed') or '')[:19])}")
         fade_in(self.detail, duration_ms=220)
         db = self.panel.db_path()
         nid = node["id"]
@@ -1442,7 +1444,7 @@ class TasksPage(Page):
     def refresh(self) -> None:
         tasks = self.panel.task_store.all()
         pending = sum(1 for t in tasks if not t.done)
-        self.counter.setText(f"{pending} pendente{'s' if pending != 1 else ''} · {len(tasks) - pending} feita{'s' if len(tasks) - pending != 1 else ''}")
+        self.counter.setText(f"{pending} pendente{'s' if pending != 1 else ''}, {len(tasks) - pending} feita{'s' if len(tasks) - pending != 1 else ''}")
         shown = [t for t in tasks if self.filter == "all" or (t.done == (self.filter == "done"))]
         signature = (self.filter, tuple((t.id, t.done) for t in shown))
         if signature == self._signature:
@@ -1546,7 +1548,7 @@ class RemindersPage(Page):
         self.what = QLineEdit()
         self.what.setPlaceholderText("Lembrar de… (ex.: tomar água)")
         self.when = QLineEdit()
-        self.when.setPlaceholderText("Quando? 10 min · 15:30 · amanhã 9h")
+        self.when.setPlaceholderText("Quando? 10 min, 15:30 ou amanhã 9h")
         self.when.setFixedWidth(240)
         self.what.returnPressed.connect(self.when.setFocus)
         self.when.returnPressed.connect(self._add)
@@ -1766,7 +1768,7 @@ class ClipRow(QWidget):
         p.drawText(QRectF(area.left(), area.top(), area.width(), 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, first)
         p.setFont(font(8.5))
         p.setPen(QColor(MUTED))
-        info = "Copiado! ✓" if self._flash > 0.2 else f"{time_ago(self.clip.at)} · {len(self.clip.text)} caracteres"
+        info = "Copiado! ✓" if self._flash > 0.2 else f"{time_ago(self.clip.at)}, {len(self.clip.text)} caracteres"
         if self._flash > 0.2:
             p.setPen(self.accent.lighter(150))
         p.drawText(QRectF(area.left(), area.top() + 22, area.width(), 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, info)
@@ -1964,7 +1966,7 @@ class PcPage(Page):
         gpu = stats.get("gpu")
         if gpu:
             self.gauges["gpu"].set_value(gpu.get("util"),
-                                         f"{gpu.get('temp', 0):.0f}°C · {gpu.get('vram_used', 0) / 1024:.1f}/{gpu.get('vram_total', 0) / 1024:.0f} GB")
+                                         f"{gpu.get('temp', 0):.0f}°C, {gpu.get('vram_used', 0) / 1024:.1f}/{gpu.get('vram_total', 0) / 1024:.0f} GB")
         else:
             self.gauges["gpu"].set_value(None, "sem dados da NVIDIA")
         self.gauges["disk"].set_value(stats.get("disk"), f"{format_bytes(stats.get('disk_total', 0) - stats.get('disk_used', 0))} livres")
@@ -1985,7 +1987,7 @@ class PcPage(Page):
             if isinstance(result, Exception):
                 self.panel.toast("Não deu pra limpar agora", RED)
                 return
-            self.panel.toast(f"{result['removed']} itens apagados · {format_bytes(result['freed'])} liberados")
+            self.panel.toast(f"{result['removed']} itens apagados, {format_bytes(result['freed'])} liberados")
 
         self.panel.toast("Limpando…", AMBER)
         self.panel.run_job(lambda: clean_temp(24), done)
@@ -2047,12 +2049,12 @@ class BrainPage(Page):
         b.addLayout(col, 1)
         self.body.addWidget(self.banner)
 
-        self.body.addWidget(section_label("1 · Como o Jarvis pensa"))
+        self.body.addWidget(section_label("Como o Jarvis pensa"))
         self.modes = QHBoxLayout()
         self.modes.setSpacing(12)
         self.body.addLayout(self.modes)
 
-        self.body.addWidget(section_label("2 · Conexão e modelos"))
+        self.body.addWidget(section_label("Conexão e modelos"))
         conn = Card(panel.accent.name())
         c = QGridLayout(conn)
         c.setContentsMargins(18, 14, 18, 14)
@@ -2111,10 +2113,10 @@ class BrainPage(Page):
         self._current = (getattr(cfg, "llm_chat_model", ""), getattr(cfg, "fast_model", "")) if cfg else ("", "")
         if groq:
             self.banner_title.setText("Funcionando no automático grátis")
-            self.banner_text.setText("Groq na nuvem · sem custo · respostas rápidas")
+            self.banner_text.setText("Groq na nuvem, sem custo e com respostas rápidas")
         elif provider == "ollama":
             self.banner_title.setText("Rodando no seu PC")
-            self.banner_text.setText("Ollama local · nada sai do computador")
+            self.banner_text.setText("Ollama local, nada sai do computador")
         else:
             self.banner_title.setText("Usando a sua própria IA")
             self.banner_text.setText(getattr(cfg, "llm_base_url", "") or "Servidor compatível com OpenAI")
@@ -2247,7 +2249,7 @@ class BrainPage(Page):
                 self.test_result.setText(f"✗  Não respondeu ({type(result).__name__}).")
                 return
             reply, seconds = result
-            self.test_result.setText(f"{reply}\n\n⚡ {seconds:.1f}s · {model}")
+            self.test_result.setText(f"{reply}\n\n⚡ {seconds:.1f}s com {model}")
             fade_in(self.test_result, duration_ms=260)
 
         self.panel.run_job(ask, done)
@@ -2294,6 +2296,11 @@ class AccentSwatches(QWidget):
         p.end()
 
 
+VOICES = (("Faber", "pt_BR-faber-medium"), ("Cadu", "pt_BR-cadu-medium"), ("Jeff", "pt_BR-jeff-medium"))
+PACES = (("Calmo", 1.02), ("Normal", 0.9), ("Rápido", 0.78))
+VOICE_SAMPLE = "Oi, eu sou o Jarvis. Agora são 10:30, faz 25° e você tem 2 tarefas pra hoje."
+
+
 class SettingsPage(Page):
     key = "settings"
 
@@ -2322,6 +2329,37 @@ class SettingsPage(Page):
                                                               "Ilha some em tela cheia" if on else "Ilha fica em tela cheia"))
         look.layout().addLayout(_hbox(QLabel("Esconder a ilha em jogos e vídeos"), self.fullscreen, stretch_at=1))
 
+        voice = self._card("Voz do Jarvis")
+        self.voice_buttons: Dict[str, QPushButton] = {}
+        self.pace_buttons: Dict[float, QPushButton] = {}
+        for label, options, buttons in (("Quem fala", VOICES, self.voice_buttons), ("Ritmo", PACES, self.pace_buttons)):
+            voice.layout().addWidget(muted_label(label))
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for text, value in options:
+                btn = _button(text, chip=True, checkable=True)
+                btn.clicked.connect(lambda _c=False, v=value, group=buttons: self._voice_chosen(group, v))
+                buttons[value] = btn
+                row.addWidget(btn)
+            row.addStretch(1)
+            voice.layout().addLayout(row)
+        voice.layout().addStretch(1)
+
+        morning = self._card("Bom dia, Jarvis")
+        self.city = QLineEdit()
+        self.city.setPlaceholderText("Sua cidade, ex.: Ourinhos, São Paulo")
+        self.city.editingFinished.connect(lambda: self._save_text("dxs_city", self.city, "Clima de {} a partir de agora"))
+        self.team = QLineEdit()
+        self.team.setPlaceholderText("Seu time, ex.: Corinthians")
+        self.team.editingFinished.connect(lambda: self._save_text("dxs_team", self.team, "{} aparece primeiro nos jogos"))
+        morning.layout().addWidget(muted_label("Cidade do clima e time do coração"))
+        morning.layout().addWidget(self.city)
+        morning.layout().addWidget(self.team)
+        try_it = _button("☀  Ver o Bom dia agora", accent=True)
+        try_it.clicked.connect(lambda: panel.hooks.call("briefing"))
+        morning.layout().addWidget(try_it)
+        morning.layout().addStretch(1)
+
         links = self._card("Integrações")
         spotify = _button("🎵  Conectar Spotify")
         spotify.clicked.connect(lambda: panel.hooks.call("connect_spotify"))
@@ -2343,13 +2381,15 @@ class SettingsPage(Page):
 
         grid.addWidget(profile, 0, 0)
         grid.addWidget(look, 0, 1)
-        grid.addWidget(links, 1, 0)
-        grid.addWidget(system, 1, 1)
+        grid.addWidget(voice, 1, 0)
+        grid.addWidget(morning, 1, 1)
+        grid.addWidget(links, 2, 0)
+        grid.addWidget(system, 2, 1)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self.body.addLayout(grid)
         self.body.addStretch(1)
-        self.cards = [profile, look, links, system]
+        self.cards = [profile, look, voice, morning, links, system]
 
     def reveal_widgets(self):
         return list(self.cards)
@@ -2370,6 +2410,44 @@ class SettingsPage(Page):
         self.fullscreen.blockSignals(False)
         self.swatches.current = self.panel.accent.name().lower()
         self.swatches.update()
+        self.city.setText(getattr(cfg, "dxs_city", "") or "")
+        self.team.setText(getattr(cfg, "dxs_team", "") or "")
+        model = Path(getattr(cfg, "tts_piper_model_path", None) or "").stem
+        self._check(self.voice_buttons, model if model in self.voice_buttons else VOICES[0][1])
+        pace = float(getattr(cfg, "tts_piper_length_scale", 0.9) or 0.9)
+        self._check(self.pace_buttons, min(self.pace_buttons, key=lambda value: abs(value - pace)))
+
+    @staticmethod
+    def _check(buttons: dict, chosen) -> None:
+        for value, btn in buttons.items():
+            btn.setChecked(value == chosen)
+
+    def _voice_chosen(self, group: dict, value) -> None:
+        """Save the voice and the pace, and let Jarvis say a line with them."""
+        from jarvis.output.tts import PIPER_DEFAULT_VOICE, piper_voice_path
+
+        self._check(group, value)
+        voice = next(v for v, btn in self.voice_buttons.items() if btn.isChecked())
+        pace = next(v for v, btn in self.pace_buttons.items() if btn.isChecked())
+        model = None if voice == PIPER_DEFAULT_VOICE else piper_voice_path(voice)
+        if not _write_config({"tts_piper_model_path": model, "tts_piper_length_scale": pace}):
+            return
+        self.panel.invalidate_settings()
+        if self.panel.hooks.call("change_voice", model, pace, VOICE_SAMPLE):
+            new = model is not None and not Path(model).exists()
+            self.panel.toast("Baixando essa voz, ela já fala com você" if new else "Escuta só como ficou")
+        else:
+            self.panel.toast("Salvo. Vale quando o Jarvis ligar", AMBER)
+
+    def _save_text(self, key: str, field: QLineEdit, message: str) -> None:
+        text = field.text().strip()
+        cfg = self.panel.settings()
+        if cfg is not None and text == (getattr(cfg, key, "") or ""):
+            return
+        self._save({key: text}, message.format(text) if text else "Removido")
+        self.panel.invalidate_settings()
+        if key == "dxs_city":
+            self.panel.hooks.call("weather_changed")
 
     def _save(self, values: dict, message: str) -> None:
         if _write_config(values):

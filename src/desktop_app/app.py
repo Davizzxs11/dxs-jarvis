@@ -415,7 +415,7 @@ def _trim_extension_modules(logs: str) -> str:
         logs, re.MULTILINE,
     )
     if m:
-        return logs[:m.start()] + f"{m.group(1)} ({m.group(2)} total — trimmed for brevity)\n" + logs[m.end():]
+        return logs[:m.start()] + f"{m.group(1)} ({m.group(2)} total, trimmed for brevity)\n" + logs[m.end():]
 
     # Fallback: line without "(total: N)" — just truncate after first few modules
     m = re.search(
@@ -1215,7 +1215,7 @@ class LogViewerWindow(QMainWindow):
         title.setStyleSheet("font-size: 20px; font-weight: 600; color: #a78bfa;")
         title_layout.addWidget(title)
 
-        subtitle = QLabel("Activity timeline · downloads stay visible above the log")
+        subtitle = QLabel("Activity timeline, downloads stay visible above the log")
         subtitle.setObjectName("subtitle")
         title_layout.addWidget(subtitle)
 
@@ -1312,7 +1312,7 @@ class LogViewerWindow(QMainWindow):
                 self._download_times[progress.name] = time.monotonic()
                 if progress.percent == 100:
                     if previous is None or previous.percent != 100:
-                        self._append_event(f"✅ Downloaded {progress.name} · {progress.detail}")
+                        self._append_event(f"✅ Downloaded {progress.name} ({progress.detail})")
                     # A small metadata file can finish while model weights are
                     # still transferring on another Hub worker.
                     progress = next((p for p in self._downloads.values() if p.percent != 100), progress)
@@ -1350,7 +1350,7 @@ class LogViewerWindow(QMainWindow):
                 self.download_title.setText('🎤 Preparing speech recognition')
                 self.download_bar.setFormat('%p%')
                 self.download_bar.setRange(0, 0)
-                self._progress_detail = 'Model files ready · loading into memory and warming up'
+                self._progress_detail = 'Model files ready, loading into memory and warming up'
                 self.download_detail.setText(self._progress_detail)
             elif ('MLX Whisper' in line and 'ready (Apple Silicon GPU)' in line
                   or line.strip() == '🎙️  Listening! Try:'):
@@ -1366,7 +1366,7 @@ class LogViewerWindow(QMainWindow):
                 if not self.download_card.isHidden():
                     self.download_bar.setRange(0, 100)
                     self.download_bar.setFormat('Interrupted')
-                    self.download_detail.setText(self._progress_detail + " · See details below")
+                    self.download_detail.setText(self._progress_detail + " (see details below)")
             self._append_event(line)
 
     def _append_event(self, line):
@@ -1391,7 +1391,7 @@ class LogViewerWindow(QMainWindow):
         elapsed = int(time.monotonic() - self._last_progress_at)
         if elapsed >= 15:
             self.download_detail.setText(
-                self._progress_detail + f" · No new progress for {elapsed}s; waiting for the download server"
+                self._progress_detail + f" (No new progress for {elapsed}s, waiting for the download server)"
             )
 
     def clear_logs(self) -> None:
@@ -1429,7 +1429,7 @@ class LogViewerWindow(QMainWindow):
             debug_log(f'Issue report settings unavailable: {type(exc).__name__}', 'desktop')
         log_content = self.log_display.toPlainText()
         if not self.download_card.isHidden():
-            percentage = f"{self.download_bar.value()}% · " if self.download_bar.maximum() else ''
+            percentage = f"{self.download_bar.value()}%  " if self.download_bar.maximum() else ''
             log_content += f"\n{self.download_title.text()}: {percentage}{self.download_detail.text()}\n"
         logs = _truncate_logs_for_report(scrub_secrets(log_content), 5000)
         debug_log('Issue report composer opened for local review', 'desktop')
@@ -2259,7 +2259,7 @@ class JarvisSystemTray:
             return
         local = dxs_updater.local_version()
         msg = QMessageBox()
-        msg.setWindowTitle("DXS Jarvis · atualização")
+        msg.setWindowTitle("DXS Jarvis: atualização")
         msg.setIcon(QMessageBox.Icon.Information)
         msg.setText(f"Tem versão nova do DXS Jarvis: {info.version}"
                     + (f" (você está na {local.version})" if local else ""))
@@ -2444,14 +2444,13 @@ class JarvisSystemTray:
         self._island_query = text
         chat._send_text(text)
 
-    def _show_reply_in_briefing(self, reply) -> None:
+    def _show_reply_in_briefing(self, reply) -> bool:
+        """True when the open briefing shows the answer itself."""
         overlay = getattr(self, "briefing_overlay", None)
-        if overlay is not None and reply:
-            overlay.show_reply(str(reply))
+        return bool(overlay is not None and reply and overlay.show_reply(str(reply)))
 
     def _on_chat_reply_for_island(self, reply) -> None:
-        self._show_reply_in_briefing(reply)
-        notch = getattr(self, "notch_window", None)
+        notch = None if self._show_reply_in_briefing(reply) else getattr(self, "notch_window", None)
         panel = getattr(self, "dxs_panel", None)
         query, self._island_query = getattr(self, "_island_query", None), None
         panel_query, self._panel_query = getattr(self, "_panel_query", None), None
@@ -2538,9 +2537,21 @@ class JarvisSystemTray:
                 overlay.raise_()
                 overlay.activateWindow()
                 return
+            notch = getattr(self, "notch_window", None)
+            self._island_was_visible = notch is not None and notch.isVisible()
             overlay.start()
+            if self._island_was_visible:
+                notch.hide()
         except Exception as exc:
             debug_log(f"briefing failed: {type(exc).__name__}: {exc}", "desktop")
+            notch = getattr(self, "notch_window", None)
+            if notch is not None:
+                notch.show_reply("", "Não consegui abrir o Bom dia agora. Tenta de novo daqui a pouco.")
+
+    def _on_briefing_closed(self) -> None:
+        notch = getattr(self, "notch_window", None)
+        if notch is not None and getattr(self, "_island_was_visible", False):
+            notch.show()
 
     def _ensure_briefing(self):
         overlay = getattr(self, "briefing_overlay", None)
@@ -2557,8 +2568,9 @@ class JarvisSystemTray:
             accent = "#8b5cf6"
         notch = lambda: getattr(self, "notch_window", None)  # noqa: E731
         hooks = BriefingHooks(
-            collect=lambda: collect_briefing_data(load_settings()),
+            collect=lambda progress: collect_briefing_data(load_settings(), progress=progress),
             speak=self._briefing_speak,
+            prepare=self._briefing_prepare,
             hush=self._briefing_hush,
             listen=self._island_listen,
             submit=self._island_submit,
@@ -2567,6 +2579,7 @@ class JarvisSystemTray:
             user_name=lambda: default_user_name(load_settings().dxs_user_name),
         )
         self.briefing_overlay = BriefingOverlay(hooks, accent=accent)
+        self.briefing_overlay.closed.connect(self._on_briefing_closed)
         return self.briefing_overlay
 
     def _daemon_write(self, line: str) -> bool:
@@ -2584,6 +2597,17 @@ class JarvisSystemTray:
     def _briefing_speak(self, speech_id: str, text: str) -> bool:
         from jarvis.daemon import DXS_SPEAK_IPC_PREFIX
         return self._daemon_write(DXS_SPEAK_IPC_PREFIX + json.dumps({"id": speech_id, "text": text}))
+
+    def _briefing_prepare(self, text: str) -> None:
+        from jarvis.daemon import DXS_PREPARE_IPC_PREFIX
+        self._daemon_write(DXS_PREPARE_IPC_PREFIX + json.dumps({"text": text}))
+
+    def _change_voice(self, model_path: Optional[str], length_scale: float, sample: str) -> bool:
+        """Switch the running voice and say a sample line. False while Jarvis is off."""
+        from jarvis.daemon import DXS_VOICE_IPC_PREFIX
+        self._briefing_hush()
+        payload = {"model_path": model_path, "length_scale": length_scale}
+        return self._daemon_write(DXS_VOICE_IPC_PREFIX + json.dumps(payload)) and self._briefing_speak("sample", sample)
 
     def _apply_accent(self, colour: str) -> None:
         for name in ("notch_window", "briefing_overlay"):
@@ -2604,7 +2628,8 @@ class JarvisSystemTray:
             payload = json.loads(line[len(DXS_SPOKE_PREFIX):])
         except ValueError:
             return
-        overlay.on_spoken(str(payload.get("id") or ""), str(payload.get("outcome") or ""))
+        overlay.on_spoken(str(payload.get("id") or ""), str(payload.get("outcome") or ""),
+                          float(payload.get("seconds") or 0.0), payload.get("levels"))
 
     # ── DXS panel ────────────────────────────────────────────────────
     def _ensure_dxs_panel(self):
@@ -2646,6 +2671,8 @@ class JarvisSystemTray:
             accent_changed=self._apply_accent,
             settings=load_settings,
             briefing=self.show_briefing,
+            change_voice=self._change_voice,
+            weather_changed=lambda: notch() and notch().refresh_weather(),
         )
         self.dxs_panel = DxsPanel(hooks, accent=accent, version=version)
         self.dxs_panel.visibility_changed.connect(
@@ -2758,9 +2785,8 @@ class JarvisSystemTray:
         if not isinstance(payload, dict):
             return
         heard, reply = str(payload.get("heard") or ""), str(payload.get("reply") or "")
-        self._show_reply_in_briefing(reply)
         notch = getattr(self, "notch_window", None)
-        if notch is not None:
+        if not self._show_reply_in_briefing(reply) and notch is not None:
             notch.show_reply(heard, reply)
         self._log_panel_exchange(heard, reply)
 
@@ -4346,7 +4372,7 @@ def main() -> int:
                     _warn = format_vram_warning(_vram_mb, _chat_model)
                     if _warn:
                         print(f"  {_warn}", flush=True)
-                        splash.set_status("⚠️ Low VRAM detected — consider a smaller model")
+                        splash.set_status("⚠️ Low VRAM detected, consider a smaller model")
                         app.processEvents()
             except Exception as exc:
                 debug_log(f"Startup VRAM check failed: {exc}", "vram")

@@ -735,7 +735,7 @@ def _maybe_digest_tool_result(
         flat = digested.replace("\n", " ")
         preview = flat[:80] + ("…" if len(flat) > 80 else "")
         print(
-            f"    🧩 Tool digest: {len(digested)} chars — \"{preview}\"",
+            f"    🧩 Tool digest: {len(digested)} chars, \"{preview}\"",
             flush=True,
         )
         debug_log(
@@ -1050,6 +1050,8 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
         debug_log(f"quick command raised: {type(e).__name__}", "reply")
         quick_reply = None
     if quick_reply:
+        from ..utils.plain_text import plain_separators
+        quick_reply = plain_separators(quick_reply)
         if not quiet:
             print(f"\n🤖 Jarvis\n  {_indent_text(quick_reply)}\n", flush=True)
         if tts is not None and getattr(tts, "enabled", False):
@@ -1524,7 +1526,7 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
                     # makes it obvious the line is truncated rather than short).
                     flat = entry.strip().replace("\n", " ")
                     preview = flat[:80] + ("…" if len(flat) > 80 else "")
-                    print(f"     · {preview}", flush=True)
+                    print(f"     - {preview}", flush=True)
                 debug_log(f"diary enrichment: {len(context_results)} results", "memory")
         except Exception as e:
             debug_log(f"diary enrichment failed: {e}", "memory")
@@ -1586,12 +1588,12 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
                             "you, just not in the current session):\n" + "\n".join(graph_parts)
                         )
                         names_str = ", ".join(name for name, _ in node_annotations[:4] if name)
-                        print(f"  🧠 Knowledge: {len(graph_parts)} nodes — {names_str}", flush=True)
+                        print(f"  🧠 Knowledge: {len(graph_parts)} nodes: {names_str}", flush=True)
                         for name, reason in node_annotations[:4]:
                             if reason:
-                                print(f"     · {name} → {reason}", flush=True)
+                                print(f"     - {name} → {reason}", flush=True)
                             else:
-                                print(f"     · {name}", flush=True)
+                                print(f"     - {name}", flush=True)
             except Exception as e:
                 debug_log(f"graph enrichment failed: {e}", "memory")
 
@@ -1635,7 +1637,7 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
             if digest:
                 flat = digest.replace("\n", " ")
                 preview = flat[:80] + ("…" if len(flat) > 80 else "")
-                print(f"  🧩 Memory digest: {len(digest)} chars — \"{preview}\"", flush=True)
+                print(f"  🧩 Memory digest: {len(digest)} chars, \"{preview}\"", flush=True)
                 memory_digest_text = digest
             else:
                 print("  🧩 Memory digest: no directly-relevant past memory", flush=True)
@@ -2968,6 +2970,8 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
     # Step 10: Output and memory update
     if cancel_event is not None and cancel_event.is_set():
         return None
+    from ..utils.plain_text import plain_separators
+    reply = plain_separators(reply)
     safe_reply = reply.strip()
     if not safe_reply:
         safe_reply = "Sorry, I had trouble processing that. Could you try again?"

@@ -1932,9 +1932,9 @@ def update_diary_from_dialogue_memory(
                                     preview = fact.replace("\n", " ").strip()
                                     if len(preview) > 90:
                                         preview = preview[:90].rstrip() + "…"
-                                    print(f"     · {preview} → {node_name}", flush=True)
+                                    print(f"     - {preview} → {node_name}", flush=True)
                                 if len(stored) > 6:
-                                    print(f"     · …and {len(stored) - 6} more", flush=True)
+                                    print(f"     - …and {len(stored) - 6} more", flush=True)
                             else:
                                 print(
                                     f"  🧠 Knowledge graph: nothing new ({dup_suffix})",

@@ -645,7 +645,7 @@ class ChatWindow(QMainWindow):
         control_fn: Optional[Callable[[str, Optional[dict]], None]] = None,
     ) -> None:
         super().__init__()
-        self.setWindowTitle("DXS Jarvis · Chat")
+        self.setWindowTitle("DXS Jarvis: Chat")
         self.setObjectName('chatWindow')
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -854,7 +854,7 @@ class ChatWindow(QMainWindow):
         row.addWidget(self.stop_button)
 
         root.addWidget(composer)
-        hint = QLabel('ENTER ENVIA  ·  SHIFT + ENTER QUEBRA A LINHA')
+        hint = QLabel('ENTER ENVIA, SHIFT + ENTER QUEBRA A LINHA')
         hint.setObjectName('chatEyebrow')
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setWordWrap(True)

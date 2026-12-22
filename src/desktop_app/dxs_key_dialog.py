@@ -49,7 +49,7 @@ class GroqKeyDialog(QDialog):
         super().__init__(parent)
         self._checker = checker
         self._saver = saver
-        self.setWindowTitle("DXS Jarvis · Conectar a IA")
+        self.setWindowTitle("DXS Jarvis: conectar a IA")
         self.setMinimumWidth(480)
         apply_theme(self)
 
@@ -57,7 +57,7 @@ class GroqKeyDialog(QDialog):
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(12)
 
-        eyebrow = QLabel("DXS · JARVIS")
+        eyebrow = QLabel("DXS JARVIS")
         eyebrow.setStyleSheet(f"color: {COLORS['accent_primary']}; font-size: 11px; "
                               "font-weight: 700; letter-spacing: 3px;")
         layout.addWidget(eyebrow)

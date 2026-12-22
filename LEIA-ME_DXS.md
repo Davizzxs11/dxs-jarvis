@@ -17,12 +17,12 @@ Seu assistente de voz no PC, baseado no projeto aberto [isair/jarvis](https://gi
 
 - "Jarvis, que horas são em Tóquio?"
 - "Jarvis, como tá o clima?"
-- "Jarvis, pausa a música" · "próxima música" · "procura Matuê no Spotify"
-- "Jarvis, abaixa o som do Chrome" · "Spotify em 40" · "muta o Discord"
+- "Jarvis, pausa a música", "próxima música", "procura Matuê no Spotify"
+- "Jarvis, abaixa o som do Chrome", "Spotify em 40", "muta o Discord"
 - "Jarvis, manda no WhatsApp pra minha mãe que eu chego às 8"
-- "Jarvis, me lembra de tomar água daqui a 30 minutos" · "quais são meus lembretes?"
-- "abre o canal do Cap Joga no YouTube no meu Chrome" · "toca X no YouTube" · "abre o Instagram"
-- "fecha a aba do YouTube" · "fecha o Discord"
+- "Jarvis, me lembra de tomar água daqui a 30 minutos", "quais são meus lembretes?"
+- "abre o canal do Cap Joga no YouTube no meu Chrome", "toca X no YouTube", "abre o Instagram"
+- "fecha a aba do YouTube", "fecha o Discord"
 
 ## Spotify (tocar a música que você pedir)
 
@@ -52,7 +52,18 @@ Com conta **Premium**, o Jarvis dá play direto. Conecte uma vez: botão direito
 
 ## Bom dia, Jarvis
 
-Clique em **☀ Meu dia** na ilha (ou em **☀ Bom dia, Jarvis** no painel ou no menu). A tela vira um painel holográfico e o Jarvis fala o resumo do dia enquanto os cartões aparecem: data, clima com máxima, mínima e chance de chuva, lembretes e tarefas de hoje, três notícias com foto, como está o PC e a música. Clique numa notícia para abrir a matéria. **Esc** fecha, **M** silencia, **→** pula. As fontes das notícias ficam em Configurações → ⚡ DXS → "Notícias do Bom dia".
+Clique em **☀ Meu dia** na ilha (ou em **☀ Bom dia, Jarvis** no painel ou no menu). Funciona a qualquer hora. A tela inteira vira um palco: os pontos se juntam numa esfera que se mexe com a voz do Jarvis, e cada assunto ganha um cartão próprio.
+
+- **Clima** com céu animado, próximas horas e a semana
+- **Lembretes e tarefas** numa linha do tempo
+- **Dólar e euro** com o gráfico do último mês
+- **Notícias** com foto e mais manchetes para clicar
+- **Jogos de hoje**, com o seu time primeiro
+- **PC** e **música**
+
+No fim aparece tudo junto e a esfera vira o microfone. **Esc** fecha, **M** silencia, **→** pula.
+
+Em Configurações do painel você escolhe a **cidade do clima**, o **seu time**, a **voz** (Faber, Cadu ou Jeff) e o **ritmo** da fala. As fontes das notícias ficam em Todas as configurações → ⚡ DXS.
 
 ## Atualizações
 

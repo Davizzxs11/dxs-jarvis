@@ -436,16 +436,16 @@ class TestPiperTTSConfig:
         assert defaults["tts_piper_speaker"] is None
 
         assert "tts_piper_length_scale" in defaults
-        assert defaults["tts_piper_length_scale"] == 0.65  # ~30% faster speech
+        assert defaults["tts_piper_length_scale"] == 0.9
 
         assert "tts_piper_noise_scale" in defaults
-        assert defaults["tts_piper_noise_scale"] == 0.8  # More expressive
+        assert defaults["tts_piper_noise_scale"] == 0.6
 
         assert "tts_piper_noise_w" in defaults
-        assert defaults["tts_piper_noise_w"] == 1.0  # More lively
+        assert defaults["tts_piper_noise_w"] == 0.7
 
         assert "tts_piper_sentence_silence" in defaults
-        assert defaults["tts_piper_sentence_silence"] == 0.2
+        assert defaults["tts_piper_sentence_silence"] == 0.28
 
     def test_tts_engine_defaults_to_piper(self):
         """tts_engine should default to 'piper'."""

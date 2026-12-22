@@ -1,5 +1,6 @@
-1.7.0
-- Bom dia, Jarvis: clique em "Meu dia" na ilha (ou no botao do painel) e a tela vira um painel holografico com o resumo do dia.
-- O Jarvis fala e os cartoes vao aparecendo: data, clima, lembretes, tarefas, noticias com foto, PC e musica.
-- Funciona a qualquer hora do dia. Esc fecha, M silencia, seta para a direita pula.
-- As fontes das noticias podem ser trocadas nas configuracoes.
+1.8.0
+- Voz arrumada: ritmo natural, pausa entre as frases, numeros, horas e valores falados certo. Da pra trocar a voz e o ritmo nas Configuracoes do painel.
+- Bom dia, Jarvis refeito: abertura nova, esfera que se mexe com a voz, um cartao animado para cada assunto e painel completo no final.
+- Clima completo com as proximas horas e a semana. Escolha sua cidade nas Configuracoes.
+- Novos assuntos: dolar e euro, jogos do dia com o seu time primeiro e mais manchetes.
+- Sem pontinhos e travessoes separando palavras no sistema inteiro.

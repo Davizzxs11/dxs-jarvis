@@ -85,7 +85,7 @@ tasks and reminders, live Jarvis status) switches between:
   bin, both behind a confirmation.
 - **Cérebro**: the active provider, key check, chat and fast model choice
   (saved to config, then Jarvis restarts) and a direct AI test.
-- **Configurações**: name, accent colour (applied live to the panel and the
+- **Configurações**: name, voice and pace, city and football team, accent colour (applied live to the panel and the
   island), fullscreen hiding, clipboard history, Spotify, key, updates, data
   folder and restart.
 
@@ -93,34 +93,64 @@ The panel never talks to the daemon, Spotify or Windows itself: the tray app
 passes `PanelHooks`. The tray menu uses the same look (`style_menu`,
 `MenuHeader`): main actions first, the rest under **🧰 Ferramentas**.
 
-## Morning briefing (`briefing_overlay.py`, `jarvis/utils/briefing.py`)
+## Morning briefing (`briefing_overlay.py`, `desktop_assets/briefing/`, `jarvis/utils/briefing.py`)
 
 "☀ Meu dia" in the island's date row, "☀ Bom dia, Jarvis" on the panel's
-Início page and the tray item of the same name open a full-screen HUD in the
-accent colour (grid, particles, swirling orb, status "PREPARANDO",
-"FALANDO", "MUDO" or "OUVINDO").
+Início page, the button in Configurações and the tray item open it full screen
+on the monitor under the mouse. The island hides meanwhile.
 
-`collect_briefing_data` gathers, in parallel and off the UI thread: Open-Meteo
-weather with today's high, low and rain chance; up to three headlines from
-`dxs_news_feeds` (RSS or Atom, alternating feeds, shopping posts left out,
-http(s) links only, feed
-and image downloads capped in size); PC numbers; today's reminders; pending
-tasks. The current song comes from the island. `build_briefing` turns this
-into ordered segments (greeting with the date, weather, agenda or "agenda
-livre", one segment per headline, PC, music, closing), each with the sentence
-Jarvis says and its card. Missing data just drops its segment.
+**Data.** `collect_briefing_data` runs every source in parallel off the UI
+thread and reports each one through `progress(name, ok)`, which lights its
+label in the opening. A source that fails only drops its own segment.
 
-Each sentence goes to the daemon with `__DXS_SPEAK__:{"id","text"}`; the
-daemon speaks it with the normal voice and answers
-`__DXS_SPOKE__:{"id","outcome"}`. The next card comes after the answer. With
-no voice (daemon off, TTS off, "unavailable") or when muted, sentences advance
-on an estimate of about 14 characters a second. `__DXS_HUSH__` stops the voice
-on mute, skip and close. Captions reveal word by word.
+- Weather, Open-Meteo: `dxs_city` (geocoded, Brazil first, "Cidade, Estado"
+  picks the state) or the detected location. Now, the next hours and the week.
+  The island uses the same `fetch_weather`.
+- Dollar and euro, Frankfurter: last reference rate, change and past month.
+- Football, ESPN scoreboard: today's matches in known competitions, `dxs_team`
+  always first. Women's and youth matches of the same competitions are left out.
+- News, `dxs_news_feeds` (RSS or Atom): three spoken headlines with photo and
+  five more to read, alternating feeds, without shopping posts or items older
+  than 48 hours. Downloads are capped in size and only http(s) links pass.
+- PC numbers, today's reminders and pending tasks.
 
-The newest card sits above the orb; earlier ones line up below it (up to ten).
-At the end all cards spread into a grid and the microphone button listens.
-News cards open the article; the music card plays or pauses, or asks Jarvis
-to play the liked songs. Esc closes, M mutes, → or Space skips.
+**Script.** `build_briefing` returns ordered segments: greet (with the next
+holiday within ten days), weather, week, agenda, money, news, headlines,
+games, pc, music, close. Wording varies on every run.
+
+**Stage.** `WebStage` shows a local page in Qt WebEngine. A Content Security
+Policy blocks the network, pictures travel as data URIs, feed text is inserted
+as text and links open only when they are http(s). Events go in as
+`dxs.<name>(payload)` and actions come back as `__DXS__` console lines. The
+opening writes the greeting while points assemble into a sphere; it lasts at
+least 3.2 seconds after the page is ready. Then each subject gets a card with
+its own art and colour, and afterwards circles the sphere as a small label. At
+the end every card is on screen, the sphere becomes the microphone and answers
+show as the caption. Slow machines get fewer points and no shadows.
+
+**Voice.** Sentences go to the daemon with `__DXS_SPEAK__:{"id","text"}`. It
+answers `__DXS_SPOKE__:{"id","outcome"}`: first `started` with the exact
+`seconds` and the loudness `levels` (25 a second), which drive the caption and
+the sphere, then the final outcome, which brings the next card.
+`__DXS_PREPARE__:{"text"}` renders the next sentence ahead of time and
+`__DXS_HUSH__` stops the voice. With no voice, sentences advance on an estimate
+of about 16 characters a second. Esc closes, M mutes, → or Space skips.
+
+## Voice (`jarvis/output/tts.py`, `jarvis/output/speech_pt.py`)
+
+Piper renders whole replies with a pause between sentences and plays them with
+a large device buffer. For Portuguese voices `speakable_pt` spells out
+numbers, times, money and units with the right gender and respells brands and
+acronyms. Only the synthesiser sees that text. Configurações → Voz do Jarvis
+picks the voice (Faber, Cadu, Jeff; downloaded on first use) and the pace;
+`__DXS_VOICE__:{"model_path","length_scale"}` applies it at once and a sample
+line plays.
+
+## Punctuation
+
+Middle dots and long dashes are never used as separators in the DXS
+interface. `plain_separators` rewrites them in model replies and news
+headlines, leaving code and links alone.
 
 ## Reminders
 

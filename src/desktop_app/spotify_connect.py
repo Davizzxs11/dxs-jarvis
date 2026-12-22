@@ -32,7 +32,7 @@ _DONE_PAGE = """<!doctype html><html lang="pt-BR"><meta charset="utf-8">
 <title>DXS Jarvis</title>
 <body style="background:#0a0b0f;color:#f4f4f5;font-family:Segoe UI,sans-serif;
 display:grid;place-items:center;height:100vh;margin:0">
-<div style="text-align:center"><div style="color:#8b5cf6;letter-spacing:4px;font-weight:700">DXS · JARVIS</div>
+<div style="text-align:center"><div style="color:#8b5cf6;letter-spacing:4px;font-weight:700">DXS JARVIS</div>
 <h1>{title}</h1><p style="color:#a1a1aa">{body}</p></div></body></html>"""
 
 
@@ -94,7 +94,7 @@ def save_client_id(client_id: str) -> bool:
 class SpotifyConnectDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("DXS Jarvis · Conectar Spotify")
+        self.setWindowTitle("DXS Jarvis: conectar Spotify")
         self.setMinimumWidth(520)
         apply_theme(self)
         self._server: Optional[HTTPServer] = None
@@ -111,7 +111,7 @@ class SpotifyConnectDialog(QDialog):
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(10)
 
-        eyebrow = QLabel("DXS · JARVIS")
+        eyebrow = QLabel("DXS JARVIS")
         eyebrow.setStyleSheet(f"color: {COLORS['accent_primary']}; font-size: 11px; "
                               "font-weight: 700; letter-spacing: 3px;")
         layout.addWidget(eyebrow)

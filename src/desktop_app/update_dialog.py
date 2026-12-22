@@ -301,7 +301,7 @@ class _VersionCard(QFrame):
                     row.setContentsMargins(12, 0, 0, 0)
                     row.setSpacing(6)
 
-                    bullet = QLabel("·")
+                    bullet = QLabel("-")
                     bullet.setFixedWidth(10)
                     bullet.setStyleSheet(
                         f"color: {COLORS['accent_muted']}; font-size: 14px; background: transparent;"
