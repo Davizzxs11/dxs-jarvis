@@ -134,6 +134,13 @@ def test_travels_as_one_line():
     ("abre uma os pro 6000 setor de pintura agora", {"equipamento": "6000", "box": "pintura"}),
     ("abre uma os pro 6000 setor 1", {"equipamento": "6000", "box": "1"}),
     ("abre uma os pro 6000 por favor", {"equipamento": "6000"}),
+    ("abra o.s para o equipamento 6000 verificar vazamento, para o setor de caminhões coloque o serviço solicitado",
+     {"equipamento": "6000", "servico": "verificar vazamento", "box": "caminhoes"}),
+    ("abra o.s para a  6000 verificar vazamento, para o setor de caminhões coloque o serviço solicitado",
+     {"equipamento": "6000", "servico": "verificar vazamento", "box": "caminhoes"}),
+    ("abra a o.s para 6000 verificar vazamento, para o setor de caminhões, coloque para o setor de caminhões",
+     {"equipamento": "6000", "servico": "verificar vazamento", "box": "caminhoes"}),
+    ("abra uma o.s pra 6000 no setor de pintura e coloque o serviço trocar porta", {"equipamento": "6000", "servico": "trocar porta", "box": "pintura"}),
 ])
 def test_an_opening_said_in_one_breath(text, fields):
     assert parse_order(text, NOW) == OrderRequest("abrir", fields=fields)
@@ -150,3 +157,8 @@ def test_every_way_of_asking_for_a_new_order(text):
 @pytest.mark.parametrize("text", ["abre os documentos de 2025", "abre os jogos do 2025", "coloca as músicas em ordem"])
 def test_the_article_is_not_an_order(text):
     assert not mentions_order(text)
+
+
+def test_a_service_on_an_order_that_is_opened_to_see_it():
+    request = parse_order("abre a O.S. 12345 e coloca o serviço trocar pneu", NOW)
+    assert (request.action, request.number, request.fields) == ("servico", "12345", {"servico": "trocar pneu"})

@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import select
+import socket
 import threading
 import time
 from dataclasses import dataclass, field
@@ -30,7 +32,7 @@ from jarvis.utils.work_orders import SCRIPT_NAME, site_script_path
 PORT = 47631
 POLL_SECONDS = 25.0
 WRITES = ("encerrar", "executar", "abrir", "lancar")
-READ_LIMIT, WRITE_LIMIT, PICKUP_LIMIT, WAIT_LIMIT = 60.0, 120.0, 25.0, 300.0
+READ_LIMIT, WRITE_LIMIT, PICKUP_LIMIT, WAIT_LIMIT = 60.0, 120.0, 12.0, 300.0
 MAX_BODY = 512 * 1024
 
 
@@ -42,6 +44,7 @@ class Job:
     created: float = field(default_factory=time.monotonic)
     state: str = "waiting"      # waiting, opening (a tab was asked for), running, done
     since: float = field(default_factory=time.monotonic)
+    tab: str = ""               # the tab that took it: only that one gets it again, after a reload
 
     @property
     def writes(self) -> bool:
@@ -68,7 +71,8 @@ class OrderBridge(QObject):
         self._lock = threading.Condition()
         self._jobs: Dict[str, Job] = {}
         self._pollers = 0
-        self._last_contact = float("-inf")
+        self._last_contact = self._old_contact = float("-inf")
+        self._show = False
         self._was_connected = False
         self._server: Optional[ThreadingHTTPServer] = None
         self._stopping = False
@@ -171,6 +175,21 @@ class OrderBridge(QObject):
         with self._lock:
             return self._pollers > 0 or self._now() - self._last_contact < 5.0
 
+    @property
+    def outdated(self) -> bool:
+        """Only pages with an older script are calling: it has to be updated in the browser."""
+        with self._lock:
+            return not self._pollers and self._now() - self._old_contact < POLL_SECONDS * 2
+
+    def show_system(self) -> bool:
+        """Have a signed-in page open the system in front. False when there is none."""
+        if not self.connected:
+            return False
+        with self._lock:
+            self._show = True
+            self._lock.notify_all()
+        return True
+
     def submit(self, action: str, data: Optional[dict] = None) -> str:
         job = Job(secrets.token_hex(8), action, dict(data or {}), created=self._now(), since=self._now())
         with self._lock:
@@ -213,12 +232,21 @@ class OrderBridge(QObject):
             self.connection_changed.emit(connected)
 
     # ── what the script asks (server threads) ────────────────────────
-    def _wait(self) -> dict:
+    def _wait(self, version: str = "", alive: Callable[[], bool] = lambda: True) -> dict:
         end = self._now() + POLL_SECONDS
+        current = read_header(self._source(), "dxs-versao")
         with self._lock:
+            if version and version != current:  # an old script gets no work, only the wait
+                self._old_contact = self._now()
+                while not self._stopping and self._now() < end and alive():
+                    self._lock.wait(1.0)
+                return {}
             self._pollers += 1
             try:
-                while not self._stopping:
+                while not self._stopping and alive():  # a closed tab must not swallow a request
+                    if self._show:
+                        self._show = False
+                        return {"mostrar": True}
                     job = next((j for j in self._jobs.values() if j.state == "waiting"), None)
                     if job is not None:
                         job.state, job.since = "opening", self._now()
@@ -232,13 +260,13 @@ class OrderBridge(QObject):
                 self._pollers -= 1
                 self._last_contact = self._now()
 
-    def _take(self, job_id: str) -> dict:
+    def _take(self, job_id: str, tab: str = "") -> dict:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
-                return {}
+            if job is None or (job.state == "running" and job.tab != tab):
+                return {}  # finished, or in the hands of another tab: never done twice
             if job.state != "running":
-                job.state, job.since = "running", self._now()
+                job.state, job.since, job.tab = "running", self._now(), tab
             return {"acao": job.action, "dados": job.data}
 
     def _answer(self, job_id: str, answer: dict) -> dict:
@@ -277,6 +305,13 @@ class OrderBridge(QObject):
                 key, _, rest = self.path.lstrip("/").partition("/")
                 return rest.partition("?")[0] if secrets.compare_digest(key.encode(), bridge.key.encode()) else None
 
+            def _alive(self) -> bool:
+                try:
+                    ready, _, _ = select.select([self.connection], [], [], 0)
+                    return not ready or bool(self.connection.recv(1, socket.MSG_PEEK))
+                except (OSError, ValueError):
+                    return False
+
             def do_GET(self) -> None:  # noqa: N802 - http.server API
                 if self._path() == SCRIPT_NAME and bridge._source():
                     self._reply(200, bridge.script().encode("utf-8"), "text/javascript")
@@ -293,9 +328,9 @@ class OrderBridge(QObject):
                 if path is None or not isinstance(body, dict):
                     return self._reply(404)
                 if path == "esperar":
-                    answer = bridge._wait()
+                    answer = bridge._wait(str(body.get("versao") or ""), self._alive)
                 elif path == "pegar":
-                    answer = bridge._take(str(body.get("id") or ""))
+                    answer = bridge._take(str(body.get("id") or ""), str(body.get("aba") or ""))
                 elif path == "resposta":
                     answer = bridge._answer(str(body.get("id") or ""), body.get("r"))
                 else:

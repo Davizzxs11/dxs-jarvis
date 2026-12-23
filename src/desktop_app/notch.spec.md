@@ -145,6 +145,11 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
   and requests with a web `Origin` or a foreign `Host` are refused. A signed-in
   page of the system long-polls for work and opens a background tab per
   request, which answers and closes. Jarvis never sees the password.
+  Browsers nearly stop the timers of a hidden tab, so the script moves the ones
+  of its working tab to a Worker. A request belongs to the one tab that took it;
+  a closed page gets none, and a page with an older script only makes the sheet
+  ask for the update. "Abrir o sistema" goes through a signed-in page when there
+  is one, because the bare address signs the user out.
 - **Confirmation**: every request reads first. The sheet shows what was found
   and what will change, and only its button sends a write. Opening an order
   first rehearses the form without saving, and the write stops if the system
@@ -164,7 +169,7 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
 - **Writes happen once.** The script notes the write before pressing save; if
   the page reloads or times out it only reads the system again. The result
   shown is what was read back, and an unknown result says so and asks the user
-  to check. Written orders are listed in `ordens_jarvis.jsonl`.
+  to check. Written orders and errors are listed in `ordens_jarvis.jsonl`.
 - **Installing**: "Sistema de O.S." in Configurações copies the newest
   downloaded script to the data folder and opens it in the browser, where the
   userscript manager installs and updates it from the bridge.

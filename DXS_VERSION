@@ -1,4 +1,5 @@
-1.11.2
-- Pode pedir de qualquer jeito: abrir OS, abrir os, O.S, ordem, o/s. Nao escapa mais pra IA nem pra site.
-- Se o sistema ainda nao estiver ligado, a ilha mostra o botao Ligar agora e depois continua o seu pedido.
-- Na primeira vez a ilha leva direto pra instalacao no Tampermonkey.
+1.11.3
+- Pedidos de O.S. bem mais rapidos: o Chrome freava a aba que trabalha escondida, agora nao freia mais.
+- Entende "abra O.S pro X verificar vazamento, setor Y, coloque o servico solicitado" como uma O.S. nova.
+- O botao Abrir o sistema nao derruba mais o seu login.
+- Se o script do navegador estiver antigo, a ilha avisa e leva direto pra atualizar.

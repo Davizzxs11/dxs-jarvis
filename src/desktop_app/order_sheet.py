@@ -370,15 +370,23 @@ class OrderDesk(QObject):
         self._job = self.bridge.submit(action, data)
         self._show_waiting(self.bridge.connected)
 
+    def _open_system(self) -> None:
+        """Through a signed-in page when there is one: the bare address would sign the user out."""
+        if not self.bridge.show_system():
+            self.open_url(self.bridge.home_url)
+
     def _show_waiting(self, connected: bool) -> None:
         title, text = self._busy_text
         if connected:
             self.sheet.show_busy(title, text)
+        elif self.bridge.outdated:
+            self._on_second = lambda: self.open_url(self.bridge.install_url)
+            self.sheet.show_busy(title, "Atualiza no Tampermonkey e dá F5 na aba do sistema.", "Atualizar no navegador")
         elif not self.bridge.installed:
             self._on_second = lambda: self.open_url(self.bridge.install_url)
             self.sheet.show_busy(title, "Confirma no Tampermonkey e dá F5 na aba do sistema.", "Instalar no navegador")
         else:
-            self._on_second = lambda: self.open_url(self.bridge.home_url)
+            self._on_second = self._open_system
             self.sheet.show_busy(title, "Esperando o sistema. Abre e entra nele.", "Abrir o sistema")
 
     def _connection(self, connected: bool) -> None:
@@ -400,15 +408,17 @@ class OrderDesk(QObject):
         elif wrote and answer.get("incerto"):
             self._uncertain()
         else:
-            self._fail(str(answer.get("erro") or "Deu erro no sistema."))
+            text = str(answer.get("erro") or "Deu erro no sistema.")
+            self._record("erro", text)
+            self._fail(text)
 
     def _fail(self, text: str) -> None:
-        self._on_second = lambda: self.open_url(self.bridge.home_url)
+        self._on_second = self._open_system
         self.sheet.show_page("Não deu certo", "Nada foi gravado", icon="close", tones=BAD_TONES, note=text,
                              second="Abrir o sistema", close="Fechar")
 
     def _uncertain(self) -> None:
-        self._on_second = lambda: self.open_url(self.bridge.home_url)
+        self._on_second = self._open_system
         self.sheet.show_page("Confere no sistema", "Não consegui confirmar se gravou", icon="refresh", tones=TONES,
                              note="Mandei gravar, mas o sistema não me mostrou o resultado. Olha lá antes de pedir de novo, "
                                   "pra não fazer duas vezes.", second="Abrir o sistema", close="Fechar")
@@ -428,7 +438,7 @@ class OrderDesk(QObject):
         return True
 
     def _record(self, action: str, order: str) -> None:
-        """A small local list of what Jarvis wrote in the system."""
+        """A small local list of what Jarvis wrote in the system, and of what went wrong."""
         try:
             with open(self.data_dir / "ordens_jarvis.jsonl", "a", encoding="utf-8") as log:
                 log.write(json.dumps({"quando": self.now().isoformat(timespec="seconds"), "acao": action, "os": order},

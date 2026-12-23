@@ -117,6 +117,22 @@ class TestServer:
         assert got == [{"id": job}]
 
 
+    def test_a_request_belongs_to_one_tab(self, bridge):
+        job = bridge.submit("abrir", {})
+        assert bridge._take(job, "a")["acao"] == "abrir"
+        assert bridge._take(job, "b") == {} and bridge._take(job, "a")["acao"] == "abrir"
+
+    def test_a_closed_page_does_not_swallow_a_request(self, bridge):
+        job = bridge.submit("consultar", {})
+        assert bridge._wait(alive=lambda: False) == {}
+        assert bridge._wait() == {"id": job}
+
+    def test_the_system_is_shown_by_the_signed_in_page(self, bridge):
+        assert not bridge.show_system()
+        bridge._last_contact = bridge._now()
+        assert bridge.show_system() and bridge._wait("2.3") == {"mostrar": True}
+
+
 class TestStuckRequests:
     @pytest.fixture
     def timed(self, qapp, data_dir):
@@ -127,6 +143,17 @@ class TestStuckRequests:
         made.answers = []
         made.finished.connect(lambda job, answer: made.answers.append(answer))
         return made, clock
+
+    def test_an_old_script_gets_no_work(self, timed):
+        bridge, clock = timed
+        job = bridge.submit("consultar", {})
+
+        def alive():
+            clock[0] += 30
+            return True
+
+        assert bridge._wait("2.2", alive) == {} and bridge.outdated and not bridge.connected
+        assert bridge._wait("2.3") == {"id": job}
 
     def test_a_tab_that_never_opened_is_asked_for_again(self, timed):
         bridge, clock = timed
@@ -209,12 +236,15 @@ class FakeBridge:
         class Bridge(QObject):
             finished = pyqtSignal(str, dict)
             connection_changed = pyqtSignal(bool)
-            connected, installed = True, True
+            connected, installed, outdated = True, True, False
             home_url, install_url = "https://sistema.exemplo/lista", "http://127.0.0.1:1/chave/sistema-os.user.js"
 
             def __init__(self):
                 super().__init__()
                 self.sent, self.cancelled = [], []
+
+            def show_system(self):
+                return self.connected
 
             def submit(self, action, data):
                 self.sent.append((action, data))

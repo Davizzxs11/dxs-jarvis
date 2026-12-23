@@ -112,8 +112,13 @@ _OPEN = re.compile(r"\b(?:abre|abra|abrir|cria|crie|criar|nova|gera|gerar|lanca|
 _CLOSE = re.compile(r"\b(?:encerra|encerre|encerrar|fecha|feche|fechar|finaliza|finalize|finalizar|baixa|conclui|concluir|"
                     r"termina|terminar)\b")
 _RUN = re.compile(r"\b(?:executa|execute|executar|marca|marque|marcar|resolve|resolver)\b.*\b(?:servicos?|executados?|pendentes?)\b")
-_ADD = re.compile(r"\b(?:coloca|coloque|colocar|poe|ponha|adiciona|adicione|adicionar|inclui|inclua|incluir|lanca|lance|lancar|bota|bote|"
-                  r"acrescenta|acrescente|insere|insira)\b.*\bservico\b")
+_PUT = (r"(?:coloca|coloque|colocar|poe|ponha|adiciona|adicione|adicionar|inclui|inclua|incluir|lanca|lance|lancar|bota|bote|"
+        r"acrescenta|acrescente|insere|insira)")
+_ADD = re.compile(rf"\b{_PUT}\b.*\bservico\b")
+# "abre uma os ... e coloca o serviço ...": still one new order. "abre a os 12345 e coloca ..." is about that one.
+_NEW = re.compile(r"\b(?:abre|abra|abrir|cria|crie|criar|gera|gerar|nova)\s+(?:(?:a|o|um|uma|nova|outra|pra mim|para mim|ai)\s+)*os\b(?!\s+(?:n(?:umero|o)?\s+)?\d)")
+# "coloque o serviço solicitado" with nothing after it only repeats what was said
+_FILLER = re.compile(rf"\b(?:e\s+)?{_PUT}\s+(?:(?:o|um|esse|este)\s+)?servico(?:\s+solicitado)?(?=\s*(?:virgula\b|$))")
 _LIST = re.compile(r"\b(?:abertas?|pendentes?|em execucao)\b")
 
 
@@ -181,7 +186,7 @@ _CODES = (
 
 # "serviço trocar óleo, motivo corretiva": each name runs until the next comma or known word
 _STOP = (r"(?=\s*(?:virgula|$|\b(?:e\s+)?(?:motivo|causa|destino|condutor|motorista|operador|box|setor|equipamento|frota|km|tipo|servico|"
-         r"no campo|na oficina|(?:na|no|a|da) os|corretiva|preventiva|por|foi|ontem|hoje|agora|as \d{1,2}|(?:pr[oa]|para o) \d{2,6})\b))")
+         r"no campo|na oficina|(?:na|no|a|da) os|corretiva|preventiva|por|foi|ontem|hoje|agora|" + _PUT + r"|as \d{1,2}|(?:pr[oa]|para o) \d{2,6})\b))")
 _VERB = r"\b(?!(?:abrir|criar|gerar|registrar)\b)[a-z]{3,}[aei]r\b"
 _NAMES = {key: re.compile(rf"\b(?:{words})\s+(?:solicitado\s+|inicial\s+|e\s+|de\s+|o\s+|a\s+)*(?!virgula|(?:na|no|a|da) os\b)(\S.*?)"
                           + (rf"(?:{_STOP}|(?=\s+{_VERB}))" if key == "box" else _STOP))
@@ -228,7 +233,10 @@ def parse_order(text: str, now: Optional[datetime] = None) -> Optional[OrderRequ
     now = now or datetime.now()
     with_commas = _prepare((text or "").replace(",", " virgula "))
     plain = _prepare(text)
-    adding = bool(_ADD.search(plain))
+    opening_new = bool(_NEW.search(plain))
+    adding = bool(_ADD.search(plain)) and not opening_new
+    if opening_new:
+        with_commas, plain = _FILLER.sub("", with_commas).strip(), _FILLER.sub("", plain).strip()
     closing = bool(_CLOSE.search(plain)) and not adding
     reason = re.search(r"\b(?:justificativa|motivo|porque)\s+(.+)$", plain) if closing else None
     said: Dict[str, str] = {}
