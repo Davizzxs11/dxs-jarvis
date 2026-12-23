@@ -125,8 +125,9 @@ def _should_emit_as_log(line: str) -> bool:
     from jarvis.tasks import TASK_EVENT_PREFIX
     from jarvis.dxs import DXS_SAY_PREFIX
     from jarvis.daemon import DXS_SPOKE_PREFIX
+    from jarvis.utils.work_orders import DXS_ORDER_PREFIX
     return not line.startswith((CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX, TASK_EVENT_PREFIX,
-                                DXS_SAY_PREFIX, DXS_SPOKE_PREFIX))
+                                DXS_SAY_PREFIX, DXS_SPOKE_PREFIX, DXS_ORDER_PREFIX))
 
 
 def _background_tasks_enabled() -> bool:
@@ -1170,6 +1171,7 @@ class LogSignals(QObject):
     task_event = pyqtSignal(str)
     dxs_say = pyqtSignal(str)
     dxs_spoke = pyqtSignal(str)
+    dxs_order = pyqtSignal(str)
 
     def dispatch_output(self, line: str) -> None:
         """Separate task protocol frames from user-facing activity lines."""
@@ -1829,6 +1831,7 @@ class JarvisSystemTray:
         self.log_signals.voice_status.connect(self._on_voice_pause_status)
         self.log_signals.dxs_say.connect(self._on_dxs_say)
         self.log_signals.dxs_spoke.connect(self._on_dxs_spoke)
+        self.log_signals.dxs_order.connect(self._on_dxs_order)
 
         # Create memory viewer window (hidden by default)
         self.memory_viewer = MemoryViewerWindow()
@@ -1926,6 +1929,9 @@ class JarvisSystemTray:
 
     def cleanup_on_exit(self) -> None:
         """Cleanup when app is exiting."""
+        desk = getattr(self, "order_desk", None)
+        if desk is not None:
+            desk.bridge.stop()
         debug_log("cleaning up on exit", "desktop")
         if self.is_listening:
             self.stop_daemon()
@@ -2417,6 +2423,74 @@ class JarvisSystemTray:
         self._island_query: Optional[str] = None
         self._panel_query: Optional[str] = None
         self._start_island_hotkey()
+        self._start_orders()
+
+    # ── work orders of the company's system ──────────────────────────
+    def _start_orders(self) -> None:
+        """The local bridge runs only while the user's private site script is installed."""
+        from jarvis.utils.work_orders import orders_enabled, site_script_path
+        from desktop_app.order_bridge import OrderBridge
+        from desktop_app.order_sheet import OrderDesk, OrderSheet
+
+        if getattr(self, "order_desk", None) is not None or not orders_enabled():
+            return
+        data_dir = site_script_path().parent
+        bridge = OrderBridge(data_dir)
+        if not bridge.start():
+            return
+        notch = lambda: getattr(self, "notch_window", None)  # noqa: E731
+        accent = notch().accent.name() if notch() else "#8b5cf6"
+        self.order_desk = OrderDesk(bridge, OrderSheet(accent), data_dir, self._open_url)
+        self.order_desk.opened.connect(self._show_order_sheet)
+        self.order_desk.closed.connect(lambda: notch() and notch().close_sheet())
+
+    def _show_order_sheet(self) -> None:
+        panel, notch = getattr(self, "dxs_panel", None), self.notch_window
+        if panel is not None and panel.isVisible():
+            panel.close_panel()
+        if notch is None:
+            self.show_notch()
+            notch = self.notch_window
+        notch.open_sheet(self.order_desk.sheet)
+
+    @staticmethod
+    def _open_url(url: str) -> None:
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        if url.startswith(("https://", "http://127.0.0.1:")):
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _on_dxs_order(self, line: str) -> None:
+        from jarvis.utils.work_orders import OrderRequest
+        self._start_orders()
+        request, desk = OrderRequest.from_line(line.strip()), getattr(self, "order_desk", None)
+        if request is not None and desk is not None:
+            desk.handle(request)
+
+    def connect_orders(self) -> None:
+        """Install the private site script: copy it to the data folder and open it in the browser."""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from jarvis.utils.work_orders import SCRIPT_NAME, install_site_script, newest_download, site_script_path
+
+        downloads = Path.home() / "Downloads"
+        found = newest_download(downloads)
+        if found is None and not site_script_path().is_file():
+            chosen, _ = QFileDialog.getOpenFileName(None, f"Escolha o arquivo {SCRIPT_NAME}", str(downloads), "Script (*.js)")
+            if not chosen:
+                return
+            found = Path(chosen)
+        try:
+            if found is not None:
+                install_site_script(found)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(None, "DXS Jarvis", f"Não consegui usar esse arquivo.\n\n{exc}")
+            return
+        self._start_orders()
+        desk = getattr(self, "order_desk", None)
+        if desk is None:
+            QMessageBox.warning(None, "DXS Jarvis", "Não consegui ligar a ponte com o sistema neste PC. Reinicia o Jarvis e tenta de novo.")
+            return
+        self._open_url(desk.bridge.install_url)
 
     def _ensure_chat_window(self):
         if self.chat_window is None:
@@ -2673,6 +2747,7 @@ class JarvisSystemTray:
             briefing=self.show_briefing,
             change_voice=self._change_voice,
             weather_changed=lambda: notch() and notch().refresh_weather(),
+            connect_orders=self.connect_orders,
         )
         self.dxs_panel = DxsPanel(hooks, accent=accent, version=version)
         self.dxs_panel.visibility_changed.connect(
@@ -3369,6 +3444,7 @@ class JarvisSystemTray:
         from jarvis.tasks import TASK_EVENT_PREFIX
         from jarvis.dxs import DXS_SAY_PREFIX
         from jarvis.daemon import DXS_SPOKE_PREFIX
+        from jarvis.utils.work_orders import DXS_ORDER_PREFIX
         process = self.daemon_process
 
         try:
@@ -3395,6 +3471,8 @@ class JarvisSystemTray:
                     self.log_signals.dxs_say.emit(line)
                 elif line.startswith(DXS_SPOKE_PREFIX):
                     self.log_signals.dxs_spoke.emit(line)
+                elif line.startswith(DXS_ORDER_PREFIX):
+                    self.log_signals.dxs_order.emit(line)
                 if _should_emit_as_log(line):
                     self.log_signals.new_log.emit(line)
         except Exception as e:

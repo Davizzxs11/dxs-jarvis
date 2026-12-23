@@ -17,6 +17,8 @@ Qt WebEngine, because it is always on. Modes, in priority order:
 - **Alert**: a due reminder with a swinging bell, sound rings, a countdown
   around it and two buttons: "Feito" and "Daqui a 10 min", which stores the
   reminder again ten minutes ahead. A click elsewhere on it also dismisses it.
+- **Order**: a work order sheet (`order_sheet.py`), see "Work orders". It wins
+  over everything except alerts and stays until answered or dismissed.
 - **Panel** (the mouse resting 110 ms, or `Ctrl+Alt+J`): rows arrive one after
   another. Big clock with date and next reminder; weather tile with a living
   sky (opens the briefing); player on a blurred copy of the cover, with a wavy
@@ -119,6 +121,48 @@ and close. Pages:
 The panel never talks to the daemon, Spotify or Windows itself: the tray app
 passes `PanelHooks`. The tray menu uses the same look (`style_menu`,
 `MenuHeader`): main actions first, the rest under **🧰 Ferramentas**.
+
+## Work orders (`work_orders.py`, `order_bridge.py`, `order_sheet.py`)
+
+Optional link to the web system where the user opens and closes work orders.
+It exists only while a private userscript (`sistema-os.user.js`) is in the
+data folder. That file holds the address and the fields of the company's
+system, so it never enters this repository; the code here only knows the
+generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
+`ensaiar_servico`, `lancar`, `encerrar`, `executar`).
+
+- **Private**: requests are recognised with plain rules on this PC. Speech that
+  mentions a work order is handled before the intent judge and dropped from the
+  transcript buffer; typed text is handled before redaction. Neither reaches a
+  model, the dialogue memory, the diary or the log. The daemon prints one
+  `__DXS_ORDER__:` line for the desktop. Unclear requests get an example, not a
+  guess.
+- **The bridge** listens on 127.0.0.1 only. Addresses start with a random key,
+  and requests with a web `Origin` or a foreign `Host` are refused. A signed-in
+  page of the system long-polls for work and opens a background tab per
+  request, which answers and closes. Jarvis never sees the password.
+- **Confirmation**: every request reads first. The sheet shows what was found
+  and what will change, and only its button sends a write. Opening an order
+  first rehearses the form without saving, and the write stops if the system
+  shows different names. Services are only marked in closed orders.
+- **Meter**: the system fills the km or hours of the equipment. When it has
+  none, the order goes with 0 and the sheet says so. If it had one in the
+  rehearsal and not in the write, nothing is saved.
+- **Names**: driver, box, type, service, reason, cause and destination can be
+  said by code or by name. Names are looked up in the system's own lists; with
+  several matches the sheet lists them and nothing is chosen for the user.
+- **Services**: one can be said together with a new order (it is checked and
+  confirmed once the order exists) or added to an open order later. Reason and
+  cause are always sent: when not said, the usual pair comes from the private
+  script (`dxs-servico`). Another reason without a cause opens the form instead
+  of borrowing the usual cause.
+- **Writes happen once.** The script notes the write before pressing save; if
+  the page reloads or times out it only reads the system again. The result
+  shown is what was read back, and an unknown result says so and asks the user
+  to check. Written orders are listed in `ordens_jarvis.jsonl`.
+- **Installing**: "Sistema de O.S." in Configurações copies the newest
+  downloaded script to the data folder and opens it in the browser, where the
+  userscript manager installs and updates it from the bridge.
 
 ## Morning briefing (`briefing_overlay.py`, `desktop_assets/briefing/`, `jarvis/utils/briefing.py`)
 

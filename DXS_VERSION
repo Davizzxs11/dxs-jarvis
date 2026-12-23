@@ -1,6 +1,7 @@
-1.10.0
-- Painel novo, desenhado do zero no estilo da ilha: ele nasce da propria ilha quando voce clica.
-- Menu novo embaixo, com icones coloridos que crescem perto do mouse. Cada tela tem a sua cor de luz.
-- Inicio refeito: esfera do Jarvis, relogio com o ceu do clima, player com a cor da capa e as tarefas de hoje pra marcar ali mesmo.
-- Conversa, Tarefas, Lembretes, Musica, Copiados, Meu PC, Cerebro e Configuracoes com layout novo.
-- Lembretes com horarios prontos num clique, e Copiados em cartoes que separam link, codigo e texto.
+1.11.0
+- O Jarvis agora trabalha no sistema de O.S.: consulta, abre, lanca servico, encerra e executa servicos pendentes.
+- A ilha mostra o resumo e so grava depois do seu clique. Depois de gravar, ele confere no sistema.
+- Usa o seu login ja aberto no navegador. A senha nunca passa pelo Jarvis.
+- Pedidos de O.S. sao entendidos no seu PC e nao vao pra IA da nuvem.
+- Servico sem motivo e causa vai com os mais comuns, e equipamento sem km vai com 0. Tudo aparece antes de gravar.
+- Precisa do seu arquivo particular: Configuracoes do painel, botao Sistema de O.S.

@@ -882,6 +882,22 @@ class VoiceListener(threading.Thread):
             or is_speaking_now
         )
 
+        # DXS edition: speech about the company's work orders never reaches the
+        # intent judge, which may be a hosted model. It is also taken out of the
+        # transcript buffer, whose segments are context for later requests.
+        from ..dxs import is_private_order, take_order
+        if is_private_order(text_lower):
+            self._transcript_buffer.drop_last(text_lower)
+            self._stop_thinking_tune()
+            if has_engagement_signal or self.state_manager.is_collecting():
+                self.state_manager.cancel_hot_window_activation()
+                self.state_manager.clear_collection()
+                self._clear_audio_buffers()
+                reply = take_order(accepted_text)
+                if reply and self.tts and self.tts.enabled:
+                    self.tts.speak(reply)
+            return
+
         if not has_engagement_signal:
             debug_log(
                 f"skipping intent judge — no wake word, no hot window, no TTS "

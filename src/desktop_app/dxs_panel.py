@@ -204,6 +204,7 @@ class PanelHooks:
         self.briefing: Optional[Callable[[], None]] = None        # "Bom dia, Jarvis"
         self.change_voice: Optional[Callable[[Optional[str], float, str], bool]] = None  # (model, pace, sample)
         self.weather_changed: Optional[Callable[[], None]] = None
+        self.connect_orders: Optional[Callable[[], None]] = None
         for key, value in kwargs.items():
             setattr(self, key, value)
 
@@ -2441,7 +2442,7 @@ class AboutCard(Card):
     def __init__(self, panel: "DxsPanel", parent=None):
         super().__init__(panel.accent.name(), glow=True, live=True, parent=parent)
         self.version = panel.version
-        self.setMinimumHeight(110)
+        self.setMinimumHeight(96)
 
     def paint_inside(self, p: QPainter, r: QRectF) -> None:
         art.aurora(p, r, art.companions(self.accent), self.t() * 0.7, 0.25)
@@ -2508,6 +2509,7 @@ class SettingsPage(Page):
 
         system = self._card("Sistema", "settings", COLOURS["settings"])
         self._rows(system, (("refresh", "Procurar atualização", COLOURS["tasks"], "check_update"),
+                            ("list", "Sistema de O.S.", COLOURS["clipboard"], "connect_orders"),
                             ("settings", "Todas as configurações", COLOURS["settings"], "open_settings"),
                             ("folder", "Pasta de dados", COLOURS["clipboard"], "open_data_dir"),
                             ("power", "Reiniciar o Jarvis", ("#ff7b7b", "#d92d4a"), "restart_jarvis")))

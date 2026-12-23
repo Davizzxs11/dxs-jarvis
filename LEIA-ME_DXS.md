@@ -54,6 +54,22 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 - **Cérebro**: qual IA está em uso, a chave, os modelos e um teste direto.
 - **Configurações**: seu nome, a cor do Jarvis e outros ajustes.
 
+## Sistema de O.S. (opcional)
+
+Com o seu arquivo particular `sistema-os.user.js` instalado, o Jarvis trabalha no sistema de ordens de serviço usando o seu login já aberto no navegador:
+
+- "consulta a O.S. 12345"
+- "tem O.S. aberta do 6000?"
+- "abre uma O.S. corretiva pro 6000, condutor 10000, box 5, serviço trocar óleo do motor"
+- "coloca o serviço consertar pneu na O.S. 12345"
+- "coloca o serviço trocar mangueira na O.S. 12345 corretiva vazamento"
+- "encerra a O.S. 12345 às 15:30"
+- "executa os serviços pendentes da O.S. 12345"
+
+Condutor, box, tipo e serviço podem ser pelo código ou pelo nome. Sem falar motivo e causa, o serviço vai com os mais comuns, que ficam no seu arquivo particular. A ilha mostra o que ele achou e **só grava depois do seu clique**. Esses pedidos são entendidos no seu PC e não passam pela IA da nuvem.
+
+**Para instalar:** baixe o arquivo, abra o painel, vá em Configurações e clique em **Sistema de O.S.** O navegador abre a tela do Tampermonkey: confirme a instalação. Esse arquivo tem dados da empresa: não publique nem mande para ninguém.
+
 ## Bom dia, Jarvis
 
 Clique em **Meu dia** ou no clima, na ilha (ou no céu do Início do painel, ou em **☀ Bom dia, Jarvis** no menu). Funciona a qualquer hora. A tela inteira vira um palco: os pontos se juntam numa esfera que se mexe com a voz do Jarvis, e cada assunto ganha um cartão próprio.

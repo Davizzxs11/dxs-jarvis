@@ -217,3 +217,30 @@ def announce_reply(heard: str, reply: str) -> None:
               flush=True)
     except Exception:
         pass
+
+
+# ── work orders ─────────────────────────────────────────────────────────
+def is_private_order(text: str) -> bool:
+    """True for speech or text about the company's work orders, which stays on this PC."""
+    from .utils.work_orders import mentions_order, orders_enabled
+
+    return mentions_order(text) and orders_enabled()
+
+
+def take_order(text: str) -> Optional[str]:
+    """Hand a work order request to the desktop (one stdout line).
+
+    Returns what to answer, or None when the text is about something else.
+    Nothing of it goes to a model, the dialogue memory or the diary.
+    """
+    if not is_private_order(text):
+        return None
+    from .debug import debug_log
+    from .utils.work_orders import HELP, parse_order
+
+    request = parse_order(text)
+    if request is None or request.action == "ajuda":
+        return HELP
+    debug_log(f"work order request: {request.action}", "reply")
+    print(request.to_line(), flush=True)
+    return "Beleza, olha na ilha."

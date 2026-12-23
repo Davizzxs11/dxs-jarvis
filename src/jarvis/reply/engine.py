@@ -1039,6 +1039,14 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
             return True
         return False
 
+    # DXS edition: work orders are company data, so they are handled on this PC only.
+    from ..dxs import take_order
+    order_reply = take_order(text)
+    if order_reply:
+        if tts is not None and getattr(tts, "enabled", False):
+            tts.speak(order_reply)
+        return order_reply
+
     # Step 1: Redact sensitive information
     redacted = redact(text)
 

@@ -26,3 +26,8 @@ src/jarvis/_version.py
 
 # Public site build output
 _site/
+
+# The user's private site script holds company data
+sistema-os*.js
+ponte-os.json
+ordens_jarvis.jsonl

@@ -27,7 +27,7 @@ from jarvis.activity import JarvisState, get_jarvis_state
 from jarvis.debug import debug_log
 from jarvis.utils.briefing import date_spoken
 from desktop_app import island_art as art
-from desktop_app.dxs_ui import paint_icon
+from desktop_app.dxs_ui import arrive, paint_icon
 from desktop_app.island_art import AMBER, INK, Weight, alpha, sans, tight
 from desktop_app.themes import apply_theme
 
@@ -284,7 +284,7 @@ class ReminderWatcher(QObject):
 class NotchWindow(QWidget):
     """The floating island: one drop, two while music plays."""
 
-    MODES = ("bar", "voice", "think", "reply", "alert", "panel")
+    MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order")
 
     def __init__(self, accent: str = "#8b5cf6", hide_in_fullscreen: bool = True,
                  reminder_watcher: Optional[ReminderWatcher] = None, parent=None):
@@ -347,6 +347,8 @@ class NotchWindow(QWidget):
         self._alert_until = self._alert_started = 0.0
         self._reply: Optional[dict] = None
         self._pending: Optional[dict] = None
+        self._sheet: Optional[QWidget] = None   # something to confirm, shown inside the island
+        self._sheet_open = False
         self._track: Optional[str] = None
         self._api_music: Optional[MusicInfo] = None
         self._art: Optional[QPixmap] = None
@@ -450,6 +452,25 @@ class NotchWindow(QWidget):
         self.raise_()
         self._focus_timer.start()
 
+    def open_sheet(self, sheet: QWidget) -> None:
+        """Show ``sheet`` inside the island until ``close_sheet``. Its height leads the island's."""
+        if self._sheet is not sheet:
+            self._sheet = sheet
+            sheet.setParent(self)
+            sheet.hide()
+        self._sheet_open = True
+        self._reply = self._pending = None
+        self.close_composer()
+        self._ensure_visible_for_event()
+        self.activateWindow()
+        self.raise_()
+
+    def close_sheet(self) -> None:
+        self._sheet_open = False
+        self._hover_blocked = True
+        if self._sheet is not None:
+            self._sheet.hide()
+
     def close_composer(self) -> None:
         self._pinned = False
         self.input.clearFocus()
@@ -490,6 +511,8 @@ class NotchWindow(QWidget):
         if QColor(accent).isValid():
             self.accent = QColor(accent)
             self._style_input()
+            if self._sheet is not None:
+                self._sheet.set_accent(accent)
             self.update()
 
     def shape_size(self) -> tuple:
@@ -582,6 +605,8 @@ class NotchWindow(QWidget):
     def _mode(self) -> str:
         if self._alert_active():
             return "alert"
+        if self._sheet_open:
+            return "order"
         if self._panel_open:
             return "bar"
         if (self._hovered and not self._hover_blocked) or self._composing():
@@ -619,6 +644,8 @@ class NotchWindow(QWidget):
         mode = self._mode()
         if mode == "alert":
             size, radius = (REPLY_W, 134), 36
+        elif mode == "order":
+            size, radius = (self._sheet.width(), self._sheet.height()), 34
         elif mode == "panel":
             size, radius = (PANEL_W, self._panel_height()), 34
         elif mode == "reply" and self._reply is None:
@@ -737,7 +764,7 @@ class NotchWindow(QWidget):
             self._alert_until = 0.0
         elif mode == "reply":
             self._open_panel("chat")
-        elif mode != "panel":
+        elif mode not in ("panel", "order"):
             self._open_panel(None)
 
     def _open_panel(self, page: Optional[str]) -> None:
@@ -852,6 +879,21 @@ class NotchWindow(QWidget):
             self._ripple = None
         self._place()
         self._layout_input()
+        self._layout_sheet()
+
+    def _layout_sheet(self) -> None:
+        """The sheet comes in once the glass is almost at its size."""
+        if self._sheet is None:
+            return
+        main, _ = self._rects()
+        self._sheet.move(int(main.center().x() - self._sheet.width() / 2), int(main.top()))
+        show = self._mode() == "order" and abs(self._h.target - self._h.value) < 26 and self._w.value > self._w.target - 40
+        if show and self._sheet.isHidden():
+            self._sheet.show()
+            arrive(self._sheet, duration_ms=300, dy=12)
+            self._sheet.focus_first()
+        elif self._mode() != "order" and not self._sheet.isHidden():
+            self._sheet.hide()
 
     def _layout_input(self) -> None:
         box = self._composer_rect()
@@ -873,7 +915,7 @@ class NotchWindow(QWidget):
     def _on_pc_polled(self, track, fullscreen: bool) -> None:
         self._track = track
         self._notice_song()
-        busy = self._alert_active() or self._reply_active()
+        busy = self._alert_active() or self._reply_active() or self._sheet_open
         suppress = bool(fullscreen and self.hide_in_fullscreen and not busy)
         if suppress != self._suppressed_by_fullscreen:
             self._suppressed_by_fullscreen = suppress
@@ -978,12 +1020,13 @@ class NotchWindow(QWidget):
         if self._near and self._mouse is not None:
             art.glow(p, self._light, 150, QColor("#ffffff"), 0.1)
         painters = {"bar": self._paint_bar, "voice": self._paint_voice, "think": self._paint_think,
-                    "reply": self._paint_reply, "alert": self._paint_alert, "panel": self._paint_panel}
+                    "reply": self._paint_reply, "alert": self._paint_alert, "panel": self._paint_panel,
+                    "order": lambda *_: None}  # the sheet is a widget of its own
         for mode, amount in self._mix.items():
             if amount > 0.01:
                 p.save()
                 p.setOpacity(amount)
-                p.translate(0, (1 - amount) * (10 if mode in ("panel", "reply", "alert") else 5))
+                p.translate(0, (1 - amount) * (10 if mode in ("panel", "reply", "alert", "order") else 5))
                 painters[mode](p, main, t)
                 p.restore()
         p.restore()

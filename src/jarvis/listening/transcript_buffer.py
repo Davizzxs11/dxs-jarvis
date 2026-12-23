@@ -297,6 +297,16 @@ class TranscriptBuffer:
 
         return False
 
+    def drop_last(self, text: str) -> bool:
+        """Forget the newest segment with this text (case-insensitive)."""
+        wanted = text.strip().lower() if text else ""
+        with self._lock:
+            for i in range(len(self._segments) - 1, -1, -1):
+                if self._segments[i].text.lower().strip() == wanted:
+                    del self._segments[i]
+                    return True
+        return False
+
     def mark_last_segment_processed(self) -> bool:
         """Mark the most recent segment as processed.
 
