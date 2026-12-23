@@ -23,7 +23,10 @@ SCRIPT = """// ==UserScript==
 // dxs-abertura: tipo=7
 // dxs-servico: motivo=corretiva, causa=desgaste
 // dxs-causas: vazamento, quebra
+// dxs-codigo: 5
 const BASE = '__BASE__';
+/* ==DXS-CODIGO== */
+const CODIGO = '__CODIGO__';
 """
 NOW = datetime(2026, 12, 23, 14, 5, 9)
 
@@ -56,7 +59,8 @@ def ask(bridge, path, body=None, key=None, headers=None):
 class TestServer:
     def test_serves_the_private_script_with_its_own_address(self, bridge):
         text = ask(bridge, SCRIPT_NAME)
-        assert f"const BASE = '{bridge.base}'" in text and "@version 2.3" in text and "__" not in text
+        assert f"const BASE = '{bridge.base}'" in text and "@version 2.3" in text and "__BASE__" not in text and "__VERSAO__" not in text
+        assert "CODIGO = " not in text and "CODIGO = '5'" in ask(bridge, "codigo.js")
 
     @pytest.mark.parametrize("change", [
         {"key": "x" * 32}, {"headers": {"Origin": "https://pagina.ruim"}}, {"headers": {"Origin": "null"}},
@@ -157,6 +161,30 @@ class TestStuckRequests:
         assert bridge._wait("2.2", alive) == {} and bridge.outdated and not bridge.connected
         assert bridge._wait("2.3") == {"id": job}
 
+    def test_an_old_page_can_still_open_a_new_one(self, timed):
+        bridge, _clock = timed
+        bridge._old_contact = bridge._now()
+        assert bridge.outdated and bridge.show_system()
+        assert bridge._wait("2.2") == {"mostrar": True}
+
+    def test_a_page_with_older_code_fetches_the_new_one(self, timed):
+        bridge, _clock = timed
+        job = bridge.submit("consultar", {})
+        assert bridge._wait("2.3", code="4") == {"novo": True} and bridge.is_waiting(job)
+        assert bridge._wait("2.3", code="5") == {"id": job}
+
+    def test_a_closed_page_loses_the_request_at_once(self, timed):
+        bridge, clock = timed
+        job = bridge.submit("abrir", {})
+        assert bridge._wait() == {"id": job}  # nobody says that a tab is opening
+        clock[0] += 2
+        bridge.check()
+        assert bridge._wait() == {"id": job}
+        bridge._opening(job)
+        clock[0] += 5
+        bridge.check()
+        assert not bridge.is_waiting(job)
+
     def test_a_tab_that_never_opened_is_asked_for_again(self, timed):
         bridge, clock = timed
         job = bridge.submit("encerrar", {})
@@ -246,6 +274,11 @@ class FakeBridge:
                 super().__init__()
                 self.sent, self.cancelled = [], []
 
+            trouble, waiting = "", True
+
+            def is_waiting(self, job):
+                return self.waiting
+
             def show_system(self):
                 return self.connected
 
@@ -292,16 +325,33 @@ def actions(desk):
 
 
 class TestDesk:
-    def test_the_first_time_it_leads_to_the_installation(self, desk):
-        desk.bridge.connected = desk.bridge.installed = False
+    def test_help_shows_only_while_no_page_took_the_request(self, desk):
+        desk.bridge.outdated = True
         desk.handle(OrderRequest("consultar", "12345"))
+        assert desk.sheet.header.busy  # never at once: a page may be about to call
+        desk.bridge.waiting = False
+        desk._still_waiting()
+        assert desk.sheet.header.busy and desk.sheet.second_button is None
+        desk.bridge.waiting = True
+        desk._still_waiting()
         assert "Tampermonkey" in desk.sheet.header.text
         desk.sheet.second_button.click()
         assert desk.urls == [desk.bridge.install_url]
-        desk.bridge.installed = True
-        desk.bridge.connection_changed.emit(False)
-        desk.sheet.second_button.click()
-        assert desk.urls[-1] == desk.bridge.home_url
+        desk.bridge.connection_changed.emit(True)
+        assert desk.sheet.header.busy  # the request goes on by itself
+
+    def test_a_second_click_never_writes_twice(self, desk):
+        desk._open(dict(self.SAID))
+        desk._open(dict(self.SAID))
+        assert actions(desk) == ["abrir"]
+
+    def test_an_order_that_exists_is_offered_instead_of_an_error(self, desk):
+        desk.handle(OrderRequest("abrir", fields=self.SAID))
+        desk.bridge.answer(existe={"numero": "12000", "ano": "2026", "abertura": "23/12/2026 09:00:00"}, nova=self.SEEN)
+        assert "12000" in desk.sheet.header.text
+        desk.sheet.confirm_button.click()
+        assert desk.bridge.sent[1][0] == "lancar" and desk.bridge.sent[1][1]["numero"] == "12000"
+        assert desk.bridge.sent[1][1]["prognostico"] == "TROCAR OLEO"
 
     def test_closing_reads_first_and_writes_only_after_the_button(self, desk):
         desk.handle(OrderRequest("encerrar", "12345"))
@@ -486,6 +536,7 @@ class TestDesk:
     def test_waits_for_the_system_to_be_open(self, desk):
         desk.bridge.connected = False
         desk.handle(OrderRequest("consultar", "12345"))
+        desk._still_waiting()
         desk.sheet.second_button.click()
         assert desk.urls == ["https://sistema.exemplo/lista"]
         desk.bridge.connection_changed.emit(True)
@@ -587,3 +638,15 @@ def test_the_longest_form_fits_the_island_window(qapp, desk):
     main, _drop = island._rects()
     assert main.bottom() < island.height()
     island.close()
+
+
+def test_a_sheet_that_is_gone_stops_the_patience(qapp, tmp_path):
+    from PyQt6 import sip
+
+    from desktop_app.order_sheet import OrderDesk, OrderSheet
+
+    desk = OrderDesk(FakeBridge(), OrderSheet(), tmp_path, open_url=lambda url: None, now=lambda: NOW)
+    desk.handle(OrderRequest("consultar", "12345"))
+    assert desk._patience.isActive()
+    sip.delete(desk.sheet)
+    assert not desk._patience.isActive()

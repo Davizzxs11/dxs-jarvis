@@ -1,5 +1,5 @@
-1.13.0
-- Abrir O.S. ficou direto e muito mais rapido: abre, poe o prognostico e o servico de uma vez, sem confirmar nada.
-- A O.S. nova fica aberta na sua frente no final. A ilha mostra o que esta fazendo.
-- Se faltar algo, a ilha pergunta so o que falta. Sem falar o tipo, vai corretiva.
-- Corrigido o erro "Servico Solicitado deve ser informado".
+1.13.1
+- Tirado o aviso falso de Tampermonkey que aparecia enquanto a O.S. estava sendo aberta.
+- Se o equipamento ja tem O.S. no periodo, ele oferece por o servico nela em vez de dar erro.
+- Clique repetido ou F5 nunca mais repete um pedido.
+- Ultima atualizacao no Tampermonkey: depois desta, o codigo novo chega sozinho.

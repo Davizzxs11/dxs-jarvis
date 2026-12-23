@@ -147,8 +147,15 @@ generic actions (`consultar`, `listar`, `abrir`, `lancar`, `anotar`,
   request, which answers and closes. Jarvis never sees the password.
   Browsers nearly stop the timers of a hidden tab, so the script moves the ones
   of its working tab to a Worker. A request belongs to the one tab that took it;
-  a closed page gets none, and a page with an older script only makes the sheet
-  ask for the update. "Abrir o sistema" goes through a signed-in page when there
+  a page that is offered one says so at once (`abrindo`), otherwise it goes to
+  another page. What is missing (install, update, sign in) is shown only when no
+  page took the request for a few seconds, never while it is being done.
+- **Loader and code**: the userscript manager installs only the part above
+  `DXS-CODIGO`. That loader asks the bridge for the rest (`codigo.js`) whenever a
+  page opens, and again when `dxs-codigo` changes, so new code needs neither an
+  update in the browser nor a reload. Only `dxs-versao` does; then the sheet
+  leads to the manager, and "Já fiz isso" has an old page open a new one.
+- **Signed in**: "Abrir o sistema" goes through a signed-in page when there
   is one, because the bare address signs the user out.
 - **Straight to the system**: a new order, a service and a note are written
   without a confirmation, because the user looks at the order right after.
@@ -160,6 +167,9 @@ generic actions (`consultar`, `listar`, `abrir`, `lancar`, `anotar`,
   (`andamento`). That tab then stays in front, showing the order. Something that
   did not get in is told together with the number of the order, never as
   "nothing was written", and is added to that order, never to a second one.
+- **No duplicates**: a second click sends nothing while a write runs, a reload
+  of the working tab does not repeat it, and when the system answers that the
+  equipment already has an order, the sheet offers that one.
 - **Hidden tab**: the grid does not see field changes without the focus, so the
   script writes the row itself and checks it before saving.
 - **Meter**: the system fills the km or hours of the equipment. When it has

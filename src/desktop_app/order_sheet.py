@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
@@ -303,6 +303,7 @@ BAD_TONES = ("#ff7b7b", "#d92d4a")
 FIELD_NAMES = {"condutor": "condutor", "box": "box", "tipo": "tipo de manutenção", "servico": "serviço", "motivo": "motivo",
                "causa": "causa", "destino": "destino"}
 SERVICE_FIELDS = ("servico", "motivo", "causa", "destino")
+PATIENCE_MS = 6000  # before saying that no page of the system answered
 REQUIRED = (("equipamento", "o equipamento"), ("condutor", "o condutor"), ("box", "o box"), ("tipo", "o tipo de manutenção"),
             ("servico", "o serviço"), ("prognostico", "o prognóstico"))
 
@@ -326,6 +327,11 @@ class OrderDesk(QObject):
         self._on_pick: Optional[Callable[[int], None]] = None
         self._busy_text = ("", "")
         self.active = False
+        self._patience = QTimer(self)  # goes away with the desk, unlike a loose single shot
+        self._patience.setSingleShot(True)
+        self._patience.setInterval(PATIENCE_MS)
+        self._patience.timeout.connect(self._still_waiting)
+        sheet.destroyed.connect(self._patience.stop)
         bridge.finished.connect(self._answered)
         bridge.progress.connect(self._progress)
         bridge.connection_changed.connect(self._connection)
@@ -365,30 +371,37 @@ class OrderDesk(QObject):
     def _drop_job(self) -> None:
         if self._job:
             self.bridge.cancel(self._job)
+        self._patience.stop()
         self._job, self._then = "", None
 
     # ── the bridge ───────────────────────────────────────────────────
     def _run(self, action: str, data: dict, title: str, text: str, then: Callable[[dict], None]) -> None:
+        if self._writing:  # a second click never sends the same thing twice
+            return
         self._then, self._busy_text = then, (title, text)
         self._writing = action in WRITES
         self._job = self.bridge.submit(action, data)
-        self._show_waiting(self.bridge.connected)
+        self.sheet.show_busy(title, text)
+        self._patience.start()
 
     def _open_system(self) -> None:
         """Through a signed-in page when there is one: the bare address would sign the user out."""
         if not self.bridge.show_system():
             self.open_url(self.bridge.home_url)
 
-    def _show_waiting(self, connected: bool) -> None:
-        title, text = self._busy_text
-        if connected:
-            self.sheet.show_busy(title, text)
-        elif self.bridge.outdated:
-            self._on_second = lambda: self.open_url(self.bridge.install_url)
-            self.sheet.show_busy(title, "Atualiza no Tampermonkey e dá F5 na aba do sistema.", "Atualizar no navegador")
-        elif not self.bridge.installed:
-            self._on_second = lambda: self.open_url(self.bridge.install_url)
-            self.sheet.show_busy(title, "Confirma no Tampermonkey e dá F5 na aba do sistema.", "Instalar no navegador")
+    def _still_waiting(self) -> None:
+        """Say what is missing, but only while no page has taken the request."""
+        if not self._job or not self.bridge.is_waiting(self._job):
+            return
+        title = self._busy_text[0]
+        self._on_second = lambda: self.open_url(self.bridge.install_url)
+        if self.bridge.trouble:
+            self.sheet.show_busy(title, f"O script não rodou no navegador: {self.bridge.trouble}", "Instalar de novo")
+        elif self.bridge.outdated or not self.bridge.installed:
+            self._on_confirm = lambda _f: self._open_system()
+            self.sheet.show_page(title, "Falta atualizar no Tampermonkey" if self.bridge.installed else "Falta instalar no Tampermonkey",
+                                 icon="refresh", confirm="Já fiz isso", second="Abrir o Tampermonkey",
+                                 note="Clica em Atualizar ou Instalar lá, volta aqui e clica em Já fiz isso. O pedido continua sozinho.")
         else:
             self._on_second = self._open_system
             self.sheet.show_busy(title, "Esperando o sistema. Abre e entra nele.", "Abrir o sistema")
@@ -396,11 +409,11 @@ class OrderDesk(QObject):
     def _progress(self, job: str, text: str) -> None:
         if text and job == self._job:
             self._busy_text = (self._busy_text[0], text)
-            self._show_waiting(True)
+            self.sheet.show_busy(*self._busy_text)
 
     def _connection(self, connected: bool) -> None:
-        if self._job:
-            self._show_waiting(connected)
+        if self._job and connected:
+            self.sheet.show_busy(*self._busy_text)
 
     def _answered(self, job: str, answer: dict) -> None:
         if job != self._job:
@@ -633,6 +646,8 @@ class OrderDesk(QObject):
         def then(data: dict) -> None:
             if not data.get("numero") and self._choose(data, fields, self._open, lambda: self._ask_opening(fields)):
                 return
+            if data.get("existe"):
+                return self._already_open(data["existe"], fields)
             if not data.get("gravou") or not data.get("numero"):
                 return self._uncertain()
             self._record("abrir", f"{data['ano']}/{data['numero']}")
@@ -651,6 +666,15 @@ class OrderDesk(QObject):
                                  confirm="Lançar serviço" if missing else "", close="Fechar")
 
         self._run("abrir", {key: value for key, value in fields.items() if key != "tipo_nome"}, "Nova O.S.", "Abrindo no sistema…", then)
+
+    def _already_open(self, found: dict, fields: dict) -> None:
+        """The system refuses a second order for the same equipment: offer the one that is there."""
+        order = {"numero": str(found["numero"]), "ano": str(found["ano"])}
+        self._on_confirm = lambda _f: self._launch(order, {key: fields.get(key, "") for key in (*SERVICE_FIELDS, "prognostico")})
+        self._on_second = lambda: self._find(OrderRequest("consultar", order["numero"], order["ano"]))
+        self.sheet.show_page("Esse equipamento já tem O.S.", f"O.S. {order['numero']}, aberta em {found.get('abertura', '')}", icon="list",
+                             note="O sistema não aceita outra no mesmo período. Posso pôr o serviço e o prognóstico nela.",
+                             confirm="Pôr nessa O.S.", second="Ver a O.S.", close="Fechar")
 
     @staticmethod
     def _opening_facts(fields: dict, data: dict) -> List[Tuple[str, str]]:

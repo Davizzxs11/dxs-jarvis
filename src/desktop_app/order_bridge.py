@@ -32,8 +32,10 @@ from jarvis.utils.work_orders import SCRIPT_NAME, site_script_path
 PORT = 47631
 POLL_SECONDS = 25.0
 WRITES = ("encerrar", "executar", "abrir", "lancar", "anotar")
-READ_LIMIT, WRITE_LIMIT, PICKUP_LIMIT, WAIT_LIMIT = 60.0, 120.0, 12.0, 300.0
+READ_LIMIT, WRITE_LIMIT, PICKUP_LIMIT, WAIT_LIMIT = 60.0, 120.0, 20.0, 300.0
+OFFER_LIMIT = 1.5            # a page that was closed or reloaded never says that it is opening the tab
 MAX_BODY = 512 * 1024
+CODE_MARK = "/* ==DXS-CODIGO== */"  # splits the private script: loader above, code below
 
 
 @dataclass
@@ -42,7 +44,7 @@ class Job:
     action: str
     data: dict
     created: float = field(default_factory=time.monotonic)
-    state: str = "waiting"      # waiting, opening (a tab was asked for), running, done
+    state: str = "waiting"      # waiting, offered (to a page), opening (it is opening a tab), running
     since: float = field(default_factory=time.monotonic)
     tab: str = ""               # the tab that took it: only that one gets it again, after a reload
 
@@ -73,6 +75,7 @@ class OrderBridge(QObject):
         self._jobs: Dict[str, Job] = {}
         self._pollers = 0
         self._last_contact = self._old_contact = float("-inf")
+        self.trouble = ""  # why the script could not run in the browser
         self._show = False
         self._was_connected = False
         self._server: Optional[ThreadingHTTPServer] = None
@@ -80,7 +83,7 @@ class OrderBridge(QObject):
         self.installed = False  # True once the script has called from the browser
         self.key = self._load_key()
         self._watch = QTimer(self)
-        self._watch.setInterval(1000)
+        self._watch.setInterval(400)
         self._watch.timeout.connect(self.check)
 
     # ── files ────────────────────────────────────────────────────────
@@ -119,8 +122,14 @@ class OrderBridge(QObject):
             return ""
 
     def script(self) -> str:
+        """What the userscript manager installs: only the loader, so new code needs no update there."""
         source = self._source()
-        return source.replace("__BASE__", self.base).replace("__VERSAO__", read_header(source, "dxs-versao") or "1.0")
+        return source.partition(CODE_MARK)[0].replace("__BASE__", self.base).replace("__VERSAO__", read_header(source, "dxs-versao") or "1.0")
+
+    def code(self) -> str:
+        """The part that the loader asks for each time a page of the system opens."""
+        source = self._source()
+        return source.partition(CODE_MARK)[2].replace("__CODIGO__", read_header(source, "dxs-codigo") or "1")
 
     @property
     def home_url(self) -> str:
@@ -186,9 +195,22 @@ class OrderBridge(QObject):
         with self._lock:
             return not self._pollers and self._now() - self._old_contact < POLL_SECONDS * 2
 
+    def is_waiting(self, job_id: str) -> bool:
+        """No page has taken this request yet."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return job is not None and job.state in ("waiting", "offered")
+
+    def _opening(self, job_id: str) -> dict:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None and job.state in ("waiting", "offered"):
+                job.state, job.since = "opening", self._now()
+        return {}
+
     def show_system(self) -> bool:
         """Have a signed-in page open the system in front. False when there is none."""
-        if not self.connected:
+        if not self.connected and not self.outdated:
             return False
         with self._lock:
             self._show = True
@@ -217,7 +239,7 @@ class OrderBridge(QObject):
         with self._lock:
             for job in list(self._jobs.values()):
                 age = now - job.since
-                if job.state == "opening" and age > PICKUP_LIMIT:
+                if (job.state == "offered" and age > OFFER_LIMIT) or (job.state == "opening" and age > PICKUP_LIMIT):
                     job.state, job.since = "waiting", now  # that tab never came up: ask again
                     self._lock.notify_all()
                 elif job.state == "running" and age > (WRITE_LIMIT if job.writes else READ_LIMIT):
@@ -237,16 +259,23 @@ class OrderBridge(QObject):
             self.connection_changed.emit(connected)
 
     # ── what the script asks (server threads) ────────────────────────
-    def _wait(self, version: str = "", alive: Callable[[], bool] = lambda: True) -> dict:
+    def _wait(self, version: str = "", alive: Callable[[], bool] = lambda: True, code: str = "") -> dict:
         end = self._now() + POLL_SECONDS
-        current = read_header(self._source(), "dxs-versao")
+        source = self._source()
         with self._lock:
-            if version and version != current:  # an old script gets no work, only the wait
+            if version and version != read_header(source, "dxs-versao"):
+                # An old loader gets no work, but it can open a page, where the updated one runs
                 self._old_contact = self._now()
                 while not self._stopping and self._now() < end and alive():
+                    if self._show:
+                        self._show = False
+                        return {"mostrar": True}
                     self._lock.wait(1.0)
                 return {}
+            if code and code != read_header(source, "dxs-codigo"):
+                return {"novo": True}
             self._pollers += 1
+            self.trouble = ""
             try:
                 while not self._stopping and alive():  # a closed tab must not swallow a request
                     if self._show:
@@ -254,7 +283,7 @@ class OrderBridge(QObject):
                         return {"mostrar": True}
                     job = next((j for j in self._jobs.values() if j.state == "waiting"), None)
                     if job is not None:
-                        job.state, job.since = "opening", self._now()
+                        job.state, job.since = "offered", self._now()
                         return {"id": job.id}
                     left = end - self._now()
                     if left <= 0:
@@ -318,8 +347,9 @@ class OrderBridge(QObject):
                     return False
 
             def do_GET(self) -> None:  # noqa: N802 - http.server API
-                if self._path() == SCRIPT_NAME and bridge._source():
-                    self._reply(200, bridge.script().encode("utf-8"), "text/javascript")
+                served = {SCRIPT_NAME: bridge.script, "codigo.js": bridge.code}.get(self._path() or "")
+                if served and bridge._source():
+                    self._reply(200, served().encode("utf-8"), "text/javascript")
                 else:
                     self._reply(404)
 
@@ -333,9 +363,13 @@ class OrderBridge(QObject):
                 if path is None or not isinstance(body, dict):
                     return self._reply(404)
                 if path == "esperar":
-                    answer = bridge._wait(str(body.get("versao") or ""), self._alive)
+                    answer = bridge._wait(str(body.get("versao") or ""), self._alive, str(body.get("codigo") or ""))
+                elif path == "abrindo":
+                    answer = bridge._opening(str(body.get("id") or ""))
                 elif path == "pegar":
                     answer = bridge._take(str(body.get("id") or ""), str(body.get("aba") or ""))
+                elif path == "problema":
+                    bridge.trouble, answer = str(body.get("erro") or "")[:200], {}
                 elif path == "andamento":
                     bridge.progress.emit(str(body.get("id") or ""), str(body.get("texto") or "")[:80])
                     answer = {}
