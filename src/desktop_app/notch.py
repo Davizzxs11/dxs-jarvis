@@ -30,6 +30,7 @@ from jarvis.utils.lyrics import LyricBook, line_at
 from jarvis.utils.scenes import theme_for
 from jarvis.utils.video_extras import clock, song_of
 from desktop_app import island_art as art
+from desktop_app import island_effects as effects
 from desktop_app import island_pet as pet
 from desktop_app import island_themes as themes
 from desktop_app.dxs_ui import app_tile, arrive, paint_icon
@@ -67,6 +68,9 @@ FAST_MS, MUSIC_MS, CALM_MS, HIDDEN_MS = 8, 33, 50, 250
 ANNOUNCE_SECONDS = 4.5       # a new song shows its name for a moment
 SNOOZE_MINUTES = 10
 TIP_SECONDS = 12.0
+VOLUME_SECONDS = 1.7
+FRIGHT_REST = 60.0           # seconds before Pingo can be startled again
+PULL, DRAG = 46.0, 6.0       # how far the island stretches, and how far the hand goes before it is not a click
 PET_W = 34                   # room for Pingo at the end of the bar
 LYRIC_W = 290                # the widest a line gets before it wraps
 
@@ -194,6 +198,10 @@ class Tip:
     act: Optional[Callable[[str], None]] = None           # called with the key of the button
     left: float = TIP_SECONDS                             # counts only while it can be read
     party: tuple = ()                                     # colours of confetti, for good news
+    badge: Optional[Callable] = None                      # draws (p, centre, size, age, t) in place of the icon
+    stage: Optional[Callable] = None                      # draws (p, rect, age) in place of everything, ``effects.GOAL_SIZE``
+    sound: str = "aviso"
+    age: float = 0.0                                      # seconds on show
 
 
 # ── background workers ──────────────────────────────────────────────────
@@ -229,6 +237,52 @@ class _BeatWorker(QThread):
         except Exception as exc:
             debug_log(f"beat unavailable ({type(exc).__name__})", "desktop")
         self.value, self.heard = 0.0, False
+
+
+class _VolumeWorker(QThread):
+    """Follows the volume of the PC, and tells when a loud sound breaks a silence."""
+
+    moved = pyqtSignal(float, bool)        # level 0 to 1, muted
+    burst = pyqtSignal()
+    STEP, HUSH, LOUD = 0.12, 8.0, 0.4      # seconds between looks, silence before a fright, how loud
+
+    def __init__(self):
+        super().__init__()
+        self._stop = False
+        self.level: Optional[float] = None
+
+    def stop(self) -> None:
+        self._stop = True
+
+    def run(self):
+        from jarvis.utils.windows_pc import get_pc_backend
+
+        known, hushed, read, opened = None, 0.0, None, 0.0
+        while not self._stop:
+            try:
+                if read is None or _time.monotonic() - opened > 6:  # another device may be in use by now
+                    read, known, opened = get_pc_backend().speakers(), None, _time.monotonic()
+                    if read is None:
+                        return
+                level, muted, peak = read()
+                self.level = level
+            except Exception as exc:  # the headphones were unplugged: look for the speakers again
+                debug_log(f"volume not read ({type(exc).__name__})", "desktop")
+                read = None
+                self._rest(3.0)
+                continue
+            if known is not None and (abs(level - known[0]) > 0.004 or muted != known[1]):
+                self.moved.emit(level, muted)
+            known = (level, muted)
+            if peak > self.LOUD and hushed >= self.HUSH:
+                self.burst.emit()
+            hushed = hushed + self.STEP if peak < 0.02 else 0.0
+            self._rest(self.STEP)
+
+    def _rest(self, seconds: float) -> None:
+        end = _time.monotonic() + seconds
+        while not self._stop and _time.monotonic() < end:
+            _time.sleep(min(self.STEP, seconds))
 
 
 class _LyricWorker(QThread):
@@ -412,7 +466,7 @@ class ReminderWatcher(QObject):
 class NotchWindow(QWidget):
     """The floating island: one drop, two while music plays."""
 
-    MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order", "tip", "fps")
+    MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order", "tip", "fps", "volume")
     video_seen = pyqtSignal(object)        # media_sessions.Video or None, at every look
     state_seen = pyqtSignal(object)        # the JarvisState, when it changes
     front_seen = pyqtSignal(str, bool)     # program in front of a full screen ("" otherwise), full screen
@@ -433,6 +487,7 @@ class NotchWindow(QWidget):
         self.listen_fn: Optional[Callable[[], None]] = None
         self.open_panel_fn: Optional[Callable[[Optional[str]], None]] = None  # page key or None
         self.briefing_fn: Optional[Callable[[], None]] = None
+        self.sound_fn: Callable[[str], None] = lambda name: None
 
         self.input = QLineEdit(self)
         self.input.setPlaceholderText("Pergunte ao Jarvis…")
@@ -456,6 +511,9 @@ class NotchWindow(QWidget):
         self._scale = Spring(1.0, 420, 17)      # swells near the mouse, squashes on a click
         self._split = Spring(0.0, 230, 19)      # 0: one drop, 1: the music drop is out
         self._drop_w = Spring(BAR_H, 260, 22)
+        self._pull_x, self._pull_y = Spring(0.0, 330, 11), Spring(0.0, 330, 11)   # stretched by the hand
+        self._grab: Optional[QPointF] = None    # where the hand took it, on the screen
+        self._level = Spring(0.0, 150, 9)       # the liquid of the volume
         self._energy = 0.0
         self._playing = 0.0
         self._reveal = 0.0                      # rows of the open island, one after another
@@ -472,6 +530,9 @@ class NotchWindow(QWidget):
         self._hot: Dict[str, QRectF] = {}
         self._lift: Dict[str, float] = {}
         self._ripple: Optional[tuple] = None
+        self._dress: Optional[tuple] = None     # (theme before, theme now, when it changed)
+        self._flip: Optional[tuple] = None      # (cover before, when it changed)
+        self._shown_cover = Cover()
 
         # What there is to show
         self._alert_text: Optional[str] = None
@@ -537,7 +598,15 @@ class NotchWindow(QWidget):
         self._tips: List[Tip] = []
         self.pet_on = self.beat_on = False   # the app turns them on too
         self.pet_quiet = False               # a scene put him to sleep
-        self._joy = 0.0
+        self.pet_wear = "auto"
+        self.pet_stage = 2
+        self.gaming = False                  # the scene of the game is on
+        self.leaves = ""                     # when the work day ends, "HH:MM"
+        self._life = pet.PetLife()
+        self._joy = self._fright = 0.0
+        self.volume_on = False               # the app turns it on, from the config
+        self._volume_worker: Optional[_VolumeWorker] = None
+        self._volume_until, self._muted = 0.0, False
         self._beat = 0.0
         self._beat_worker: Optional[_BeatWorker] = None
 
@@ -612,6 +681,44 @@ class NotchWindow(QWidget):
     def theme(self) -> str:
         chosen = self._scene_theme or theme_for(self._theme_choice, datetime.now())
         return themes.weather_look(self._weather) if chosen == "clima" else chosen
+
+    def _wear_theme(self, now: float) -> None:
+        """Notice that the theme changed, whatever changed it."""
+        theme = self.theme
+        if self._dress is None:
+            self._dress = (theme, theme, -99.0)
+        elif self._dress[1] != theme:
+            self._dress = (self._dress[1], theme, now)
+
+    def _dressing(self) -> float:
+        """How far the new theme got, 1 when it is all there."""
+        return 1.0 if self._dress is None else min(1.0, (_time.monotonic() - self._dress[2]) / effects.THEME_SECONDS)
+
+    def _notice_cover(self, now: float) -> None:
+        cover = self._cover()
+        if cover.key != self._shown_cover.key:
+            self._flip, self._shown_cover = (self._shown_cover, now), cover
+
+    def _flipping(self) -> float:
+        return 1.0 if self._flip is None else min(1.0, (_time.monotonic() - self._flip[1]) / effects.SONG_SECONDS)
+
+    def pc_volume(self) -> float:
+        """The volume of the PC as last read, half when it cannot be read."""
+        level = self._volume_worker.level if self._volume_worker is not None else None
+        return 0.5 if level is None else level
+
+    def show_volume(self, level: float, muted: bool) -> None:
+        """The volume of the PC changed: the island fills up to it."""
+        if self._mode() != "volume":
+            self._level.value = self._level.target if self._volume_until else level
+        self._level.target, self._muted = level, muted
+        self._volume_until = _time.monotonic() + VOLUME_SECONDS
+        self.update()
+
+    def startle(self) -> None:
+        """A loud noise out of nowhere. Not twice in a row."""
+        if self.pet_on and self._fright <= -FRIGHT_REST:
+            self._fright = pet.STARTLE_SECONDS
 
     def cheer(self) -> None:
         """Pingo is happy for a moment."""
@@ -817,10 +924,12 @@ class NotchWindow(QWidget):
             return "reply"
         if self._state in _VOICE_STATES:
             return "voice"
-        return "think" if self._state in _BUSY_STATES else "bar"
+        if self._state in _BUSY_STATES:
+            return "think"
+        return "volume" if _time.monotonic() < self._volume_until else "bar"
 
     def _springs(self) -> tuple:
-        return self._w, self._h, self._r, self._drop, self._scale, self._split, self._drop_w
+        return self._w, self._h, self._r, self._drop, self._scale, self._split, self._drop_w, self._pull_x, self._pull_y
 
     def _palette(self, music: bool = False) -> List[QColor]:
         if (music or self._music_info()) and self._cover().colours:
@@ -907,6 +1016,10 @@ class NotchWindow(QWidget):
             size, radius = (PANEL_W, self._panel_height()), 34
         elif mode == "fps":
             size, radius = (34 + art.text_width(self.fps_text, sans(14, Weight.Bold)), 28), 14
+        elif mode == "volume":
+            size, radius = (250, 46), 23
+        elif mode == "tip" and self._tips[0].stage is not None:
+            size, radius = effects.GOAL_SIZE, 34
         elif mode == "tip":
             rows = len(self._tip_lines())
             size, radius = (REPLY_W, 50 + 19 * rows + (46 if self._tips[0].buttons else 2)), 32
@@ -924,7 +1037,7 @@ class NotchWindow(QWidget):
         self._w.target, self._h.target = float(size[0]), float(size[1])
         self._r.target = float(radius)
         info = self._music_info()
-        self._split.target = 1.0 if info and mode in ("bar", "think") else 0.0
+        self._split.target = 1.0 if info and mode in ("bar", "think", "volume") else 0.0
         if info and _time.monotonic() < self._announce_until:
             name = max(art.text_width(info.title, sans(14, Weight.Bold)), art.text_width(info.artist, sans(12)))
             self._drop_w.target = min(290.0, 46 + name + 54)
@@ -954,7 +1067,9 @@ class NotchWindow(QWidget):
         drop_w = BAR_H * 0.7 + (self._drop_w.value - BAR_H * 0.7) * min(1.0, split)
         shift = (DROP_GAP + self._drop_w.value) / 2 * split
         w, h = max(10.0, self._w.value), max(10.0, self._h.value)
-        main = QRectF(self.width() / 2 - w / 2 - shift, GAP + self._drop.value, w, h)
+        pull_x, pull_y = self._pull_x.value, self._pull_y.value
+        w, h = max(10.0, w + abs(pull_x) * 0.5 - pull_y * 0.3), max(10.0, h + pull_y)
+        main = QRectF(self.width() / 2 - w / 2 - shift + pull_x * 0.6, GAP + self._drop.value, w, h)
         if split < 0.02:
             return main, None
         left = main.right() - BAR_H * 0.95 + (BAR_H * 0.95 + DROP_GAP) * split
@@ -1002,6 +1117,8 @@ class NotchWindow(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         self._track_mouse(event.position())
+        if self._grab is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self._stretch(event.globalPosition())
         hot = self._hot_at(event.position())
         self.setCursor(Qt.CursorShape.IBeamCursor if hot == "composer" else
                        Qt.CursorShape.PointingHandCursor if hot else Qt.CursorShape.ArrowCursor)
@@ -1020,17 +1137,43 @@ class NotchWindow(QWidget):
         if not self._inside(event.position()):
             return
         self._scale.velocity -= 1.6
-        mode, name = self._mode(), self._hot_at(event.position())
+        name = self._hot_at(event.position())
         if name is not None:
             if name != "composer":
                 self._ripple = (self._hot[name], _time.monotonic())
             self._act(name)
-        elif mode == "alert":
+        else:
+            self._grab = event.globalPosition()
+
+    def _stretch(self, at: QPointF) -> None:
+        """Follow the hand, less and less the further it goes."""
+        far = at - self._grab
+        self._pull_x.target = math.copysign(PULL * (1 - math.exp(-abs(far.x()) / 130)), far.x())
+        self._pull_y.target = PULL * (1 - math.exp(-far.y() / 110)) if far.y() > 0 else -5 * (1 - math.exp(far.y() / 60))
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self._grab is None:
+            return super().mouseReleaseEvent(event)
+        event.accept()
+        far = event.globalPosition() - self._grab
+        self._grab = None
+        self._pull_x.target = self._pull_y.target = 0.0  # lets go and bounces
+        if math.hypot(far.x(), far.y()) < DRAG:
+            self._click()
+        elif self.pet_on and math.hypot(far.x(), far.y()) > 60:
+            self.startle()
+
+    def _click(self) -> None:
+        """A click on the glass itself, not on one of its buttons."""
+        mode = self._mode()
+        if mode == "alert":
             self._alert_until = 0.0
         elif mode == "reply":
             self._open_panel("chat")
         elif mode == "tip":
             self._act("tip:")
+        elif mode == "volume":
+            self._volume_until = 0.0
         elif mode not in ("panel", "order"):
             self._open_panel(None)
 
@@ -1114,7 +1257,8 @@ class NotchWindow(QWidget):
     def _moving(self) -> bool:
         """Something needs a high frame rate right now."""
         return (self._mode() != "bar" or self._near or self._ripple is not None
-                or _time.monotonic() - self._clock[2] < 1.0
+                or _time.monotonic() - self._clock[2] < 1.0 or self._dressing() < 1 or self._flipping() < 1
+                or (self.pet_on and (self._life.act or self._fright > 0 or self._joy > 0))
                 or any(abs(s.target - s.value) > 0.004 * max(1.0, abs(s.target)) or abs(s.velocity) > 0.05
                        for s in self._springs()))
 
@@ -1137,24 +1281,35 @@ class NotchWindow(QWidget):
             self._reply = None
         self._tick_clock(now)
         self._update_targets()
-        for spring in self._springs():
+        for spring in (*self._springs(), self._level):
             spring.step(dt)
+        self._wear_theme(now)
+        self._notice_cover(now)
         mode = self._mode()
         for name in self.MODES:  # the old content leaves faster than the new one arrives
             goal = 1.0 if name == mode else 0.0
             self._mix[name] += (goal - self._mix[name]) * (1 - math.exp(-dt * (11 if goal else 24)))
             if abs(goal - self._mix[name]) < 0.004:
                 self._mix[name] = goal
-        if mode == "tip" and not self._near:
-            self._tips[0].left -= dt
-            if self._tips[0].left <= 0:
-                self._tips.pop(0)
+        if mode == "tip":
+            tip = self._tips[0]
+            if not tip.age and tip.sound:
+                self.sound_fn(tip.sound)
+            tip.age += dt
+            if not self._near:
+                tip.left -= dt
+                if tip.left <= 0:
+                    self._tips.pop(0)
         opened = mode in ("panel", "alert", "tip")
         self._reveal = min(1.0, self._reveal + dt * 1.9) if opened else max(0.0, self._reveal - dt * 7)
         active = 1.0 if self._state in _VOICE_STATES + _BUSY_STATES or self._pending else 0.0
         self._energy += (active - self._energy) * (1 - math.exp(-dt * 6))
         self._joy = max(0.0, self._joy - dt)
+        self._fright = max(-FRIGHT_REST, self._fright - dt)
+        if self.pet_on:
+            self._life.step(dt, mode == "bar" and not self._near and self._pet_mood() in ("calm", *pet.PetLife.ACTS))
         self._follow_beat()
+        self._follow_volume()
         self._playing += ((1.0 if self._music_info() else 0.0) - self._playing) * (1 - math.exp(-dt * 5))
         faint = 0.62 if self._over_video and mode == "bar" and not self._near else 1.0  # out of the way of the picture
         if abs(self.windowOpacity() - faint) > 0.01 and self.windowOpacity() > 0.05:  # 0 is the helper taking a picture
@@ -1181,16 +1336,35 @@ class NotchWindow(QWidget):
             self._beat_worker.start()
         self._beat = self._beat_worker.value if wanted and running else 0.0
 
+    def _follow_volume(self) -> None:
+        if self.volume_on and self._volume_worker is None:
+            self._volume_worker = _VolumeWorker()
+            self._volume_worker.moved.connect(self.show_volume)
+            self._volume_worker.burst.connect(self.startle)
+            self._volume_worker.start()
+        elif not self.volume_on and self._volume_worker is not None:
+            self._volume_worker.stop()
+            if self._volume_worker.isFinished():
+                self._volume_worker = None
+
     def stop_listening_to_music(self) -> None:
-        """Before the app ends: the listener must be gone first."""
-        self.beat_on = False
+        """Before the app ends: the listeners must be gone first."""
+        self.beat_on = self.volume_on = False
+        if self._volume_worker is not None:
+            self._volume_worker.stop()
+            self._volume_worker.wait(1500)
         if self._beat_worker is not None and self._beat_worker.isRunning():
             self._beat_worker.stop()
             self._beat_worker.wait(1500)
 
     def _pet_mood(self) -> str:
         return pet.mood(datetime.now(), music=self._music_info() is not None, listening=self._state in _VOICE_STATES,
-                        thinking=self._state in _BUSY_STATES or self._pending is not None, joy=self._joy, quiet=self.pet_quiet, near=self._near)
+                        thinking=self._state in _BUSY_STATES or self._pending is not None, joy=self._joy, quiet=self.pet_quiet, near=self._near,
+                        startled=self._fright, watching=self._video_plays() and self._sung() is None, act=self._life.act)
+
+    def _pet_wears(self) -> str:
+        temp = (self._weather or {}).get("temp")
+        return pet.dressed(self.pet_wear, datetime.now(), theme=self.theme, temp=temp, gaming=self.gaming, leaves=self.leaves)
 
     def _paint_pet(self, p: QPainter, foot: QPointF, scale: float, t: float) -> None:
         look = look_y = 0.0
@@ -1200,7 +1374,24 @@ class NotchWindow(QWidget):
         colours = themes.palette(self.theme) or art.companions(self.accent)  # his own colours, whatever plays
         if self.theme in ("natal", "carnaval"):
             colours = colours[1:] + colours[:1]
-        pet.paint(p, foot, scale, t, colours, self._pet_mood(), self.theme, self._beat, look, look_y)
+        how, k = self._pet_mood(), self._life.k
+        if how == "startle":
+            k = 1 - self._fright / pet.STARTLE_SECONDS
+        elif how == "walk":
+            look = -1.0 if k < 0.5 else 1.0
+        pet.paint(p, foot, scale, t, colours, how, self._pet_wears(), self._beat, look, look_y, self.pet_stage, k)
+
+    def _swings(self) -> bool:
+        """He is hanging under the island, outside the glass."""
+        return self.pet_on and self._mode() == "bar" and self._pet_mood() == "swing"
+
+    def _paint_swing(self, p: QPainter, main: QRectF, t: float) -> None:
+        k = self._life.k
+        out = art.ease_out(min(1.0, k * 7, (1 - k) * 7))
+        p.save()
+        p.setClipRect(QRectF(main.left() - 30, main.bottom() + 1, main.width() + 60, 90))
+        self._paint_pet(p, QPointF(main.center().x() + self._bar_width() / 2 - 40, main.bottom() + (pet.CORD + 26) * out), 1.0, t)
+        p.restore()
 
     def _layout_sheet(self) -> None:
         """The sheet comes in once the glass is almost at its size."""
@@ -1375,11 +1566,16 @@ class NotchWindow(QWidget):
             if neck is not None:
                 whole.addPath(neck)
         self._paint_shadow(p, whole, main, drop, colours, t)
-        fill = QLinearGradient(main.topLeft(), main.bottomLeft())
-        theme = self.theme
-        for stop, colour in enumerate(themes.LOOKS[theme].glass):
-            fill.setColorAt(stop, QColor(colour))
-        p.fillPath(whole, fill)
+        theme, dressing = self.theme, self._dressing()
+        before = self._dress[0] if dressing < 1 else theme
+        self._fill_glass(p, whole, main, before)
+        region = None
+        if dressing < 1:  # the new theme takes over a part at a time
+            region = effects.front(theme, main if drop is None else main.united(drop), dressing)
+            p.save()
+            p.setClipPath(region)
+            self._fill_glass(p, whole, main, theme)
+            p.restore()
 
         p.save()
         p.setClipPath(shape)
@@ -1388,12 +1584,23 @@ class NotchWindow(QWidget):
         art.aurora(p, main, [QColor(AMBER), QColor("#ff7a3d")] if self._mix["alert"] > 0.5 else colours, t, light)
         if self._mix["tip"] > 0.3 and self._tips and self._tips[0].party:
             themes.party(p, main, t, self._tips[0].party)
-        themes.inside(p, theme, main, t, 1.0 - 0.45 * (1.0 - self._mix["bar"]))
+        inside = 1.0 - 0.45 * (1.0 - self._mix["bar"])
+        if region is None:
+            themes.inside(p, theme, main, t, inside)
+        else:
+            themes.inside(p, before, main, t, inside * (1 - dressing))
+            p.save()
+            p.setClipPath(region, Qt.ClipOperation.IntersectClip)
+            themes.inside(p, theme, main, t, inside)
+            p.restore()
+            effects.front_light(p, theme, main, dressing)
+        effects.weather(p, main, self._weather, theme, datetime.now(), t, max(self._mix["bar"], 0.6 * opened))
+        effects.spill(p, main, main.right(), self._flipping(), colours)
         if self._near and self._mouse is not None:
             art.glow(p, self._light, 150, QColor("#ffffff"), 0.1)
         painters = {"bar": self._paint_bar, "voice": self._paint_voice, "think": self._paint_think,
                     "reply": self._paint_reply, "alert": self._paint_alert, "panel": self._paint_panel,
-                    "tip": self._paint_tip, "fps": self._paint_fps, "order": lambda *_: None}  # the sheet is a widget of its own
+                    "tip": self._paint_tip, "fps": self._paint_fps, "volume": self._paint_volume, "order": lambda *_: None}  # the sheet is a widget of its own
         for mode, amount in self._mix.items():
             if amount > 0.01:
                 p.save()
@@ -1403,7 +1610,14 @@ class NotchWindow(QWidget):
                 p.restore()
         p.restore()
         art.glass_edge(p, shape, main)
+        p.setOpacity(dressing)
         themes.edge(p, theme, shape, main, self._r.value, t)
+        if dressing < 1:
+            p.setOpacity(1 - dressing)
+            themes.edge(p, before, shape, main, self._r.value, t)
+        p.setOpacity(1.0)
+        if self._swings():
+            self._paint_swing(p, main, t)
         art.comet(p, shape, main.center(), colours, t,
                   max(self._mix["think"], self._mix["reply"] if self._pending is not None else 0.0))
         if drop is not None:
@@ -1411,6 +1625,13 @@ class NotchWindow(QWidget):
         self._paint_ripple(p)
         p.end()
         self._cost += (_time.perf_counter() - began - self._cost) * 0.1
+
+    @staticmethod
+    def _fill_glass(p: QPainter, whole: QPainterPath, main: QRectF, theme: str) -> None:
+        fill = QLinearGradient(main.topLeft(), main.bottomLeft())
+        for stop, colour in enumerate(themes.LOOKS[theme].glass):
+            fill.setColorAt(stop, QColor(colour))
+        p.fillPath(whole, fill)
 
     def _paint_shadow(self, p: QPainter, whole: QPainterPath, main: QRectF, drop: Optional[QRectF],
                       colours: List[QColor], t: float) -> None:
@@ -1435,7 +1656,7 @@ class NotchWindow(QWidget):
         return min(1.0, (_time.monotonic() - self._clock[2]) / 0.8) if self._clock[2] else 1.0
 
     def _paint_bar(self, p: QPainter, rect: QRectF, t: float) -> None:
-        middle = rect.top() + BAR_H / 2  # stays put while the island opens below it
+        middle = rect.top() + BAR_H / 2 + self._pull_y.value / 2  # stays put while the island opens below it
         x = rect.center().x() - self._bar_width() / 2 + 14
         art.orb(p, QPointF(x + 12, middle), 11.5, t, self._palette(), self._energy)
         x += 34
@@ -1448,8 +1669,9 @@ class NotchWindow(QWidget):
             p.setPen(alpha(INK, 0.82))
             p.drawText(QPointF(x + 33, middle + 5.4), self._temperature())
         right = rect.center().x() + self._bar_width() / 2
-        if self.pet_on:
-            self._paint_pet(p, QPointF(right - 27, rect.top() + 34), 1.0, t)
+        if self.pet_on and not self._swings():
+            walked = art.ease_out(self._life.away()) if self._life.act == "walk" else 0.0
+            self._paint_pet(p, QPointF(right - 27 - (self._bar_width() - 74) * walked, middle + 14), 1.0, t)
         if self.live_since is not None:  # on the air: a red light that breathes and the time
             text, font = self._live_text(), sans(14, Weight.Bold)
             x = right - (PET_W if self.pet_on else 0) - 14 - art.text_width(text, font)
@@ -1460,6 +1682,23 @@ class NotchWindow(QWidget):
             p.setFont(font)
             p.setPen(QColor(INK))
             p.drawText(QPointF(x, middle + 5), text)
+
+    def _paint_volume(self, p: QPainter, rect: QRectF, t: float) -> None:
+        level = 0.0 if self._muted else self._level.value
+        effects.liquid(p, rect, self._level.value, self._level.velocity, t, self._palette(), self._muted)
+        middle = rect.center().y()
+        icon = QRectF(rect.left() + 16, middle - 10, 20, 20)
+        paint_icon(p, "volume", icon, QColor("#ffffff"))
+        if self._muted or level < 0.005:
+            p.setPen(QPen(QColor("#ffffff"), 2.2, cap=Qt.PenCapStyle.RoundCap))
+            p.drawLine(icon.topLeft() + QPointF(1, 1), icon.bottomRight() - QPointF(1, 1))
+        said = "Mudo" if self._muted else f"{max(0, min(100, round(self._level.target * 100)))}%"
+        p.setFont(sans(17, Weight.Bold))
+        p.setPen(alpha("#000000", 0.35))
+        area = rect.adjusted(0, 0, -20, 0)
+        p.drawText(area.translated(0, 1), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, said)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(area, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, said)
 
     def _paint_fps(self, p: QPainter, rect: QRectF, t: float) -> None:
         p.setFont(sans(14, Weight.Bold))
@@ -1537,10 +1776,15 @@ class NotchWindow(QWidget):
         p.setOpacity(base)
 
     def _paint_cover(self, p: QPainter, rect: QRectF, radius: float, t: float, spinning: bool = False) -> None:
-        clip = art.squircle(rect, radius)
+        clip, picture, flip = art.squircle(rect, radius), self._cover().picture, self._flipping()
         p.save()
+        if flip < 1:  # the old cover turns over and the new one is behind it
+            wide, new = effects.turn(flip)
+            picture = picture if new else self._flip[0].picture
+            p.translate(rect.center())
+            p.scale(wide, 1 + 0.08 * math.sin(math.pi * flip))
+            p.translate(-rect.center())
         p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
-        picture = self._cover().picture
         if picture is not None:
             if spinning:
                 p.translate(rect.center())
@@ -1657,15 +1901,22 @@ class NotchWindow(QWidget):
         if not self._tips:
             return
         tip, base = self._tips[0], p.opacity()
+        if tip.stage is not None:
+            tip.stage(p, rect, tip.age)
+            return
         arrived = self._row(0)
         side = 44 * (0.7 + 0.3 * arrived)
         centre = QPointF(rect.left() + 42, rect.top() + 40)
         art.glow(p, centre, 40, QColor(tip.tones[0]), 0.35 + 0.1 * math.sin(t * 2.4))
-        p.save()
-        p.translate(centre)
-        p.rotate(math.sin(t * 1.8) * 4 - 18 * (1 - arrived))
-        app_tile(p, QRectF(-side / 2, -side / 2, side, side), tip.icon, *tip.tones)
-        p.restore()
+        if tip.badge is not None:
+            effects.sweep(p, rect, (tip.age - 0.35) / 0.8)
+            tip.badge(p, centre, 42, tip.age, t)
+        else:
+            p.save()
+            p.translate(centre)
+            p.rotate(math.sin(t * 1.8) * 4 - 18 * (1 - arrived))
+            app_tile(p, QRectF(-side / 2, -side / 2, side, side), tip.icon, *tip.tones)
+            p.restore()
         x, width = rect.left() + 78, REPLY_W - 82 - 46
         p.setOpacity(base * arrived)
         p.setFont(sans(16, Weight.Bold))

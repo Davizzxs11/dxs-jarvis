@@ -160,5 +160,9 @@
   "dxs_phone_code": "",
   "dxs_pet": true,
   "dxs_beat": true,
+  "dxs_pet_wear": "auto",
+  "dxs_volume": true,
+  "dxs_sounds": true,
+  "dxs_shows": true,
   "dxs_opening": true
 }

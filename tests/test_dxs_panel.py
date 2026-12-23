@@ -299,15 +299,15 @@ class TestIslandOpensPanel:
         from PyQt6.QtCore import QPointF, Qt
         from PyQt6.QtGui import QMouseEvent
         from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QApplication
         from desktop_app.notch import NotchWindow
 
         island = NotchWindow()
         opened = []
         island.open_panel_fn = opened.append
-        event = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(island.width() / 2, 10),
-                            QPointF(island.width() / 2, 10), Qt.MouseButton.LeftButton,
-                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-        island.mousePressEvent(event)
+        at = QPointF(island.width() / 2, 10)
+        for kind, held in ((QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton), (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+            QApplication.sendEvent(island, QMouseEvent(kind, at, at, Qt.MouseButton.LeftButton, held, Qt.KeyboardModifier.NoModifier))
         assert opened == [None]
 
     def test_island_stays_compact_while_the_panel_is_open(self, qapp):

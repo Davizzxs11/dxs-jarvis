@@ -20,7 +20,7 @@ import random
 import time as _time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from PyQt6.QtCore import (
     QEasingCurve, QPoint, QPointF, QRectF, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal,
@@ -46,9 +46,10 @@ from jarvis.utils.watchful import parse_leave_time
 
 from desktop_app import island_art as art
 from desktop_app import island_themes
+from desktop_app.dxs_sounds import sounds
 from desktop_app.dxs_ui import (
     ACCENT_CHOICES, AMBER, CENTRE, DARK, GREEN, MUTED, RED, RIGHT, TEXT, TEXT2,
-    ActionRow, Card, Dock, EmptyState, IconButton, Living, Row, StatusPill, Toggle, TypingDots,
+    ActionRow, Card, Depth, Dock, EmptyState, IconButton, Living, Row, StatusPill, Toggle, TypingDots,
     app_tile, arrive, card_title, muted_label, paint_icon, panel_stylesheet, qcolor, ring, start_painting, write,
 )
 from desktop_app.island_art import Weight, alpha, sans, tight
@@ -2620,7 +2621,9 @@ class SettingsPage(Page):
         self.dictation_text = muted_label()
         manner.layout().addWidget(self.dictation_text)
         manner.layout().addSpacing(6)
-        for icon, text, tones, tool in (("check", "Minhas conquistas", ("#ffd166", "#ffb224"), "trophies"),
+        for icon, text, tones, tool in (("play", "Ver todas as animações", ("#ff3d9a", "#7a5cff"), "tour"),
+                                        ("heart", "Guarda-roupa do Pingo", COLOURS["memory"], "wardrobe"),
+                                        ("check", "Minhas conquistas", ("#ffd166", "#ffb224"), "trophies"),
                                         ("spark", "Retrospectiva do mês", COLOURS["music"], "recap"),
                                         ("broom", "Faxina no PC", COLOURS["reminders"], "broom"),
                                         ("chat", "Ligar o celular", ("#38bdf8", "#1583e0"), "phone"),
@@ -2642,6 +2645,9 @@ class SettingsPage(Page):
                 ("dxs_fps", "FPS no jogo", "Precisa do RivaTuner aberto", "Sem FPS na ilha"),
                 ("dxs_video_fullscreen", "Ficar no vídeo em tela cheia", "Fico por cima do vídeo, bem de leve", "Sumo em qualquer tela cheia"),
                 ("dxs_pet", "Pingo na ilha", "O Pingo tá na ilha", "O Pingo foi descansar"),
+                ("dxs_volume", "Volume na ilha", "Mexe no volume pra ver", "Volume só no Windows"),
+                ("dxs_sounds", "Sons DXS", "Sons ligados", "Fiquei em silêncio"),
+                ("dxs_shows", "Animações na tela toda", "Fala modo jogo pra ver", "Sem animação na tela"),
                 ("dxs_beat", "Ilha na batida da música", "A ilha segue o som do Spotify", "Ilha sem batida"),
                 ("dxs_opening", "Abertura DXS", "Toca na primeira vez que eu ligar no dia", "Sem abertura"),
                 ("dxs_lyrics", "Letra da música na ilha", "Letra ligada, precisa do Spotify conectado", "Letra desligada")):
@@ -2796,6 +2802,27 @@ PAGE_CLASSES = (HomePage, ChatPage, MemoryPage, TasksPage, RemindersPage, MusicP
 
 
 # ── the window ──────────────────────────────────────────────────────────
+class HourLight(NamedTuple):
+    colour: QColor
+    where: float           # across the panel, 0 to 1
+    height: float          # 0 at the top
+    strength: float
+    night: bool
+
+
+def hour_light(now: datetime) -> HourLight:
+    """The light outside at this hour: dawn on one side, noon above, sunset on the other, stars at night."""
+    hour = now.hour + now.minute / 60
+    marks = ((0, "#3a45b8", 0.7), (5, "#5a4fb8", 0.7), (6.5, "#ff9a6b", 0.9), (9, "#7cc4ff", 0.55), (13, "#bfe3ff", 0.45), (16.5, "#ffc46b", 0.6), (18.3, "#ff6a4d", 0.95),
+             (19.6, "#a044c0", 0.8), (21.5, "#3a45b8", 0.7), (24, "#3a45b8", 0.7))
+    after = next(i for i, mark in enumerate(marks) if mark[0] >= hour)
+    first, second = marks[max(0, after - 1)], marks[after]
+    k = (hour - first[0]) / (second[0] - first[0]) if second[0] > first[0] else 0.0
+    day = (hour - 5.5) / 13.5
+    where, height = (min(1.0, max(0.0, day)), 1 - 1.05 * math.sin(math.pi * day)) if 0 <= day <= 1 else (0.82, 0.05)
+    return HourLight(art.blend(QColor(first[1]), QColor(second[1]), k), where, height, first[2] + (second[2] - first[2]) * k, hour >= 19.8 or hour < 5.2)
+
+
 class DxsPanel(QWidget):
     """The DXS panel window. Open with ``toggle()`` or ``open_panel(page)``."""
 
@@ -2866,6 +2893,8 @@ class DxsPanel(QWidget):
         self._light_timer = QTimer(self)
         self._light_timer.setInterval(125)
         self._light_timer.timeout.connect(self._move_light)
+        self._song: Optional[Tuple[QColor, ...]] = None    # colours of what plays
+        self._depth = Depth(self, lambda: self.pages[self.current_key].reveal_widgets())
 
         self._open_anim = QVariantAnimation(self)
         self._open_anim.valueChanged.connect(self._on_open_value)
@@ -2975,6 +3004,8 @@ class DxsPanel(QWidget):
             self.content.setVisible(self._opened >= self.CONTENT_AT)
             self.show()
             self._light_timer.start()
+            self._depth.start()
+            sounds.play("abre")
             self.visibility_changed.emit(True)
         self.raise_()
         self.activateWindow()
@@ -2988,6 +3019,8 @@ class DxsPanel(QWidget):
         if not self.isVisible() or self._closing:
             return
         self._closing = True
+        self._depth.stop()
+        sounds.play("fecha")
         self.content.hide()
         self._animate(0.0, 260, QEasingCurve.Type.InOutCubic)
 
@@ -3112,10 +3145,15 @@ class DxsPanel(QWidget):
         self._music_soon.start()
 
     def _update_music(self) -> None:
-        if self.current_key not in ("home", "music") or not self.isVisible():
+        if not self.isVisible():
             return
         snapshot = self.hooks.call("music")
         info, pixmap, colour = snapshot if snapshot else (None, None, self.accent)
+        playing = info is not None and getattr(info, "playing", False)
+        self._song = tuple(art.companions(colour)) if playing else None
+        self._light_timer.setInterval(66 if playing else 125)
+        if self.current_key not in ("home", "music"):
+            return
         page = self.pages[self.current_key]
         page.update_music(info, pixmap, colour)
 
@@ -3232,12 +3270,17 @@ class DxsPanel(QWidget):
     def shutdown(self) -> None:
         for timer in (self._refresh_timer, self._music_timer, self._stats_timer, self._light_timer):
             timer.stop()
+        self._depth.stop()
         self.wait_for_jobs(3000)
 
     # ── the glass ────────────────────────────────────────────────────
     def _move_light(self) -> None:
         first, second = self.dock.colours(self.current_key)
+        hour = hour_light(datetime.now())
         goal = (first, second, art.shift_hue(self.accent, -30))
+        if self._song is not None:
+            goal = tuple(art.blend(page, song, 0.6) for page, song in zip(goal, self._song))
+        goal = tuple(art.blend(colour, hour.colour, hour.strength * share) for colour, share in zip(goal, (0.25, 0.5, 0.75)))
         self._mood = [art.blend(have, want, 0.24) for have, want in zip(self._mood, goal)]
         self._glass = None
         self.update()
@@ -3255,9 +3298,29 @@ class DxsPanel(QWidget):
         t = _time.monotonic() - self._born
         art.aurora(p, r, self._mood, t * 0.7, 0.34)
         art.glow(p, QPointF(r.width() * (0.8 + 0.08 * math.sin(t * 0.3)), 0), r.width() * 0.42, self._mood[0], 0.17)
+        hour = hour_light(datetime.now())  # the light of this hour comes in from where the sun is
+        art.glow(p, QPointF(r.width() * hour.where, r.height() * hour.height), r.width() * 0.46, hour.colour, 0.3 * hour.strength)
         p.end()
         return QPixmap.fromImage(small.scaled(PANEL_W, PANEL_H, Qt.AspectRatioMode.IgnoreAspectRatio,
                                               Qt.TransformationMode.SmoothTransformation))
+
+    def _paint_alive(self, p: QPainter, r: QRectF) -> None:
+        """Over the light: stars at night and slow waves along the floor while music plays."""
+        t = _time.monotonic() - self._born
+        if hour_light(datetime.now()).night:
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(46):
+                x, y = (i * 0.618034) % 1, ((i * 0.381966 + 0.13) % 1) ** 1.5 * 0.8
+                p.setBrush(alpha("#e6e7ff", 0.3 + 0.25 * math.sin(t * (0.6 + 0.1 * (i % 5)) + i)))
+                size = 0.8 + 0.45 * (i % 4)
+                p.drawEllipse(QPointF(r.left() + r.width() * x, r.top() + r.height() * y), size, size)
+        if self._song is not None:
+            for i, colour in enumerate(self._song[:3]):
+                points = [QPointF(r.left() + r.width() * j / 10, r.top() + r.height() * (0.87 - 0.045 * i + 0.034 * math.sin(j * 0.95 + t * (1.5 + 0.35 * i) + i * 1.9))) for j in range(11)]
+                wave = art.smooth_line(points)
+                wave.lineTo(r.bottomRight())
+                wave.lineTo(r.bottomLeft())
+                p.fillPath(wave, alpha(colour, 0.1))
 
     def paintEvent(self, event) -> None:
         if self._glass is None:
@@ -3282,6 +3345,8 @@ class DxsPanel(QWidget):
         p.save()
         p.setClipPath(shape)
         p.drawPixmap(QPointF(body.left(), shown.top()), self._glass)
+        if k > self.CONTENT_AT:
+            self._paint_alive(p, body)
         p.restore()
         art.glass_edge(p, shape, shown, 1.1)
         p.end()

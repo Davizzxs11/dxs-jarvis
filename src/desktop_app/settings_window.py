@@ -188,6 +188,18 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("dxs_pet", "Pingo na ilha",
       "O bichinho que mora na ilha, dorme à noite e dança com a música",
       "dxs", "bool")
+    f("dxs_pet_wear", "Roupa do Pingo",
+      "auto segue o dia, o clima e a cena. Também: nada, fone, oculos, capacete, gorro, cartola, coroa, capa, chama, aureola",
+      "dxs", "str")
+    f("dxs_volume", "Volume na ilha",
+      "Mexeu no volume do PC, a ilha enche até ele",
+      "dxs", "bool")
+    f("dxs_sounds", "Sons DXS",
+      "Sons curtos pra avisos, cenas, gols e conquistas",
+      "dxs", "bool")
+    f("dxs_shows", "Animações na tela toda",
+      "Entrada dos modos e a contagem antes da live. Nunca sobre um jogo em tela cheia",
+      "dxs", "bool")
     f("dxs_beat", "Ilha na batida",
       "A ilha pulsa com o volume da música do Spotify",
       "dxs", "bool")

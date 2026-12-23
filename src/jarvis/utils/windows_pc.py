@@ -23,7 +23,7 @@ import time
 import unicodedata
 import webbrowser
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from ..debug import debug_log
 
@@ -151,6 +151,10 @@ class PcBackend:
     def sound_meter(self, app: str) -> Callable[[], Optional[float]]:
         """A function that tells how loud the program sounds now, 0 to 1. Call both on the same thread."""
         return lambda: None
+
+    def speakers(self) -> Optional[Callable[[], Tuple[float, bool, float]]]:
+        """A function that reads (volume of the PC 0 to 1, muted, how loud it sounds now). Call both on the same thread."""
+        return None
 
     def duck(self, programs: List[str], factor: float) -> List[list]:
         """Lower the sound of the programs; returns what ``unduck`` needs: [process, before, after]."""
@@ -606,6 +610,16 @@ class WindowsPcBackend(PcBackend):
             return max((float(meter.GetPeakValue()) for meter in found["meters"]), default=None)
 
         return level
+
+    def speakers(self) -> Optional[Callable[[], Tuple[float, bool, float]]]:
+        import comtypes
+        from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+
+        comtypes.CoInitialize()
+        device = AudioUtilities.GetSpeakers()
+        volume = device.EndpointVolume
+        meter = device._dev.Activate(IAudioMeterInformation._iid_, comtypes.CLSCTX_ALL, None).QueryInterface(IAudioMeterInformation)
+        return lambda: (float(volume.GetMasterVolumeLevelScalar()), bool(volume.GetMute()), float(meter.GetPeakValue()))
 
     @staticmethod
     def _sound_sessions():

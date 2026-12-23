@@ -48,6 +48,23 @@ TROPHIES = (
     Trophy("foco", "Cabeça no lugar", "10 vezes no modo foco", "focos", 10),
 )
 
+# What a trophy adds to Pingo's wardrobe.
+CLOTHES_WON = {"cartola": "dj", "coroa": "semana", "capa": "papo", "chama": "jogo", "aureola": "mes"}
+
+# Pingo grows with what is done together: points needed for each stage, and its name.
+STAGES = ((0, "Gotinha"), (60, "Pingo"), (250, "Pingão"), (800, "Super Pingo"), (2500, "Pingo Lendário"))
+_POINTS = {"pedidos": 1, "musicas": 1, "anotacoes": 1, "tarefas": 3, "rotinas": 5, "focos": 3}
+_POINTS_A_DAY, _MINUTES_A_POINT = 10, 30
+
+
+@dataclass(frozen=True)
+class Growth:
+    stage: int       # from 1
+    name: str
+    points: int
+    goal: int        # points of the next stage, 0 at the last one
+
+
 # Folders where launchers install games.
 _GAME_FOLDERS = re.compile(r"\\(?:steamapps\\common|epic games|riot games|xboxgames|gog galaxy\\games|gog games|ubisoft game launcher\\games|ea games|"
                            r"origin games|battle\.net|rockstar games|roblox\\versions|\.minecraft)\\(?P<rest>.+)", re.IGNORECASE)
@@ -132,6 +149,14 @@ class LifeLog:
         data = self._read()
         totals = self._totals(data["days"], today or date.today())
         return [(t, data["trophies"].get(t.key, ""), 1.0 if t.key in data["trophies"] else min(1.0, totals.get(t.count, 0) / t.goal)) for t in TROPHIES]
+
+    def growth(self) -> Growth:
+        """How grown Pingo is."""
+        days = self._read()["days"]
+        totals = self._totals(days, date.today())
+        points = sum(totals.get(what, 0) * worth for what, worth in _POINTS.items()) + len(days) * _POINTS_A_DAY + totals.get("jogo", 0) // _MINUTES_A_POINT
+        stage = sum(points >= needed for needed, _ in STAGES)
+        return Growth(stage, STAGES[stage - 1][1], points, STAGES[stage][0] if stage < len(STAGES) else 0)
 
     def between(self, first: date, last: date) -> Dict[str, Any]:
         """The sums of a period: plain counts, plus a Counter under every "..._por"."""

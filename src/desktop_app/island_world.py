@@ -32,6 +32,7 @@ from jarvis.utils.phone_bot import KEY, new_code
 from jarvis.utils.steam_watch import CHECK_HOURS, SteamList, money
 from jarvis.utils.stream_events import ActivityListener, LiveEvent, clean_token
 from jarvis.utils.video_extras import captions, find_page, shorten
+from desktop_app.island_effects import GoalStage
 from desktop_app.live_chat import LiveChat, chat_pages, youtube_live_id
 from desktop_app.notch import Tip, elide
 
@@ -324,8 +325,9 @@ class IslandWorld(QObject):
                 if good:
                     self.notch.cheer()
                 if not self.helper.quiet or good:
+                    stage = GoalStage(news.home, news.away, news.before, news.score) if news.kind == "goal" else None
                     self.notch.show_tip(Tip("match", news.title, news.text, "check" if good else "clock", GRASS if good else NIGHT, (("ok", "Boa!" if good else "Beleza"),),
-                                            None, 12.0, PARTY if good else ()))
+                                            None, 12.0, PARTY if good else (), stage=stage, sound="gol" if good else "aviso"))
 
         self.helper._run(lambda: today(watch.team), tell)
 
@@ -366,22 +368,33 @@ class IslandWorld(QObject):
 
     def air(self, on: bool) -> None:
         """Going on the air is seen by everyone, so it always waits for a click."""
+        def tell_obs(request: str) -> str:
+            """Ask OBS for it; returns what went wrong."""
+            try:
+                with Obs() as obs:
+                    obs.ask(request)
+                return ""
+            except ObsError as exc:
+                return str(exc)
+
+        def done(problem) -> None:
+            self.helper._say(problem or ("Você está ao vivo. Boa live!" if on else "Live encerrada. Mandou bem."))
+
+        def start() -> None:
+            self.helper._run(lambda: tell_obs("StartStream"), done)
+
+        def ready(problem) -> None:
+            self.helper.close()
+            if problem:
+                self.helper._say(problem)
+            elif not self.helper.tools.count_down(start, lambda: self.helper._say("Cancelei, você não entrou ao vivo.")):
+                start()
+
         def go(_fields: dict) -> None:
-            def ask() -> str:
-                try:
-                    with Obs() as obs:
-                        obs.ask("StartStream" if on else "StopStream")
-                    return ""
-                except ObsError as exc:
-                    return str(exc)
-
-            def done(problem) -> None:
-                self.helper.close()
-                self.helper._say(problem or ("Você está ao vivo. Boa live!" if on else "Live encerrada. Mandou bem."))
-                if on and not problem:
-                    self._obs_timer.start()
-
-            self.helper.tools._busy("Falando com o OBS", "Só um instante", ask, done)
+            if on:  # OBS answers first, so the count never ends in an error
+                self.helper.tools._busy("Falando com o OBS", "Só um instante", lambda: tell_obs("GetStreamStatus"), ready)
+            else:
+                self.helper.tools._busy("Falando com o OBS", "Só um instante", lambda: tell_obs("StopStream"), lambda problem: (self.helper.close(), done(problem)))
 
         self.helper.tools._page("Entrar ao vivo?" if on else "Encerrar a live?", "O OBS começa a transmitir agora" if on else "Quem está assistindo vai ver que acabou",
                                 icon="mic", tones=AIR, confirm="Entrar ao vivo" if on else "Encerrar", yes=go, close="Ainda não")
@@ -424,7 +437,7 @@ class IslandWorld(QObject):
 
     def _tell_event(self, event: LiveEvent) -> None:
         self.notch.cheer()
-        self.notch.show_tip(Tip(f"live-{event.kind}-{_time.monotonic():.0f}", event.title, event.text, "heart", AIR, (("ok", "Valeu!"),), None, 8.0, PARTY))
+        self.notch.show_tip(Tip(f"live-{event.kind}-{_time.monotonic():.0f}", event.title, event.text, "heart", AIR, (("ok", "Valeu!"),), None, 8.0, PARTY, sound="conquista"))
 
     def _token_refused(self, _why: str) -> None:
         self.notch.show_tip(Tip("live-token", "StreamElements recusou", "O código venceu ou está errado. Cola um novo.", "key", AIR, (("again", "Colar de novo"),),

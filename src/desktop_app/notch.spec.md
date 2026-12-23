@@ -74,13 +74,58 @@ brings its colours, its glass and two layers drawn from the clock: one inside
 the glass, under the content, and one on the edge. While a song plays the light
 keeps the colours of the cover. A scene may lend a theme until the next scene.
 
+A new theme takes over in 1.3 s (`island_effects.front`): ice closes in from the
+ends, lava drips down, neon catches on the third try, snow piles up, the others
+bloom from the middle. The two are drawn at once, each in its own part.
+
+### Effects (`island_effects.py`)
+
+Functions of the time since they began, with no state of their own.
+
+- **Cover**: a new one turns over like a disc and its colour runs through the
+  glass from the music drop.
+- **Volume** (`dxs_volume`): `_VolumeWorker` reads the volume of the PC eight
+  times a second and the island becomes a tank filled up to it for 1.7 s, only
+  when it would otherwise be the plain bar. The same reading startles Pingo when
+  a loud sound follows eight seconds of silence, at most once a minute.
+- **Weather**: beads of rain, a flash every 23 s in a storm, and the sun at its
+  real place between sunrise and sunset, golden for 45 minutes around them.
+- **Elastic**: holding an empty part of the glass and pulling stretches it, less
+  and less; it bounces back. A click counts on release, within 6 px.
+- **Tips** may carry a `badge` in place of the icon (the spinning trophy, Pingo
+  growing) or a `stage` in place of everything (the goal), and a `sound`.
+
+### The whole screen (`screen_shows.py`, `dxs_shows`)
+
+Entrances of the scenes, 1 to 4 s, transparent to the mouse, and the count
+before a live, which a click or key cancels until it reaches zero. OBS is asked
+first, so the count never ends in an error. Never over a full screen program.
+`IslandTools.tour` plays every animation in a row with made-up names; it saves
+and sends nothing.
+
+### Sounds (`dxs_sounds.py`, `dxs_sounds`)
+
+Made from sine waves, written once to a temporary folder and played by Windows
+without waiting. Silent while Jarvis speaks or listens and in a quiet scene,
+except for the scene's own sound, the count and reminders.
+
 ### Pingo (`island_pet.py`)
 
 An original little creature at the end of the bar and beside the clock of the
 open island (`dxs_pet`). He sleeps from 23:00 to 5:00 and after "vou dormir",
 dances while music plays, listens, thinks, follows the mouse with his eyes and
 is happy for a moment when clicked or when a trophy is won. He keeps the colours
-of the theme, not of the cover.
+of the theme, not of the cover. Over a video he eats popcorn, unless it is a
+music clip.
+
+Left alone in the plain bar, `PetLife` has him walk, yawn, juggle or swing under
+the island every 45 to 140 s; anything that asks for him stops it.
+
+`dxs_pet_wear` is a key of `OUTFITS`. `auto` dresses him for the game scene, the
+festive theme, the night, the cold (15 degrees or less) or the work day (until
+`dxs_leave_time`), in that order. Some outfits come with a trophy
+(`life_log.CLOTHES_WON`). He has five stages (`life_log.STAGES`), from points
+for requests, songs, tasks, days and playtime; growing is told once.
 
 ### Beat (`dxs_beat`)
 
@@ -238,7 +283,11 @@ A dock at the bottom has one coloured tile per page, with a label and badges
 for pending tasks and reminders. Tiles swell near the mouse and hop when
 chosen, and a light slides to the current one. Each page lights the glass with
 the colours of its tile, and its cards come in from the side the dock moved
-to. Every header shows the title, the page's tools, Jarvis's live status, pin
+to, leaning back and settling one after another. The pane under the mouse leans
+up to 2.6 degrees towards it, with a light that follows (`dxs_ui.Depth`), and
+lies flat again without leaving an effect behind. The light also follows the
+hour (`hour_light`: dawn, noon, sunset, stars at night) and, while music plays,
+the colours of the cover, with slow waves along the floor. Every header shows the title, the page's tools, Jarvis's live status, pin
 and close. Pages:
 
 - **Início**: greeting with the configured `dxs_user_name` (Windows user when

@@ -11,8 +11,8 @@ import math
 import time as _time
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QEasingCurve, QObject, QPointF, QRectF, QSize, QSizeF, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QCursor, QLinearGradient, QPainter, QPainterPath, QPen, QTransform
 from PyQt6.QtWidgets import QAbstractButton, QGraphicsEffect, QLabel, QWidget
 
 from desktop_app import island_art as art
@@ -116,15 +116,112 @@ class Spring:
         self.value, self.velocity = self.target, 0.0
 
 
+def leaning(centre: QPointF, about_x: float, about_y: float, size: float = 1.0) -> QTransform:
+    """A pane seen in perspective, turned by so many degrees about its own middle."""
+    return QTransform().translate(centre.x(), centre.y()).rotate(about_x, Qt.Axis.XAxis).rotate(about_y, Qt.Axis.YAxis).scale(size, size).translate(-centre.x(), -centre.y())
+
+
+class Lean(QGraphicsEffect):
+    """A pane that leans towards the mouse, with a light that follows it. ``Depth`` moves it."""
+
+    MARGIN = 16.0
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.x, self.y, self.lift, self.light = Spring(0.0, 170, 17), Spring(0.0, 170, 17), Spring(0.0, 170, 20), QPointF()
+
+    def boundingRectFor(self, rect: QRectF) -> QRectF:
+        return rect.adjusted(-self.MARGIN, -self.MARGIN, self.MARGIN, self.MARGIN)
+
+    def draw(self, painter: QPainter) -> None:
+        pixmap, offset = self.sourcePixmap()
+        size = QSizeF(pixmap.width(), pixmap.height()) / pixmap.devicePixelRatio()
+        box = QRectF(QPointF(offset), size)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setTransform(leaning(box.center(), self.x.value, self.y.value, 1 + 0.012 * self.lift.value), True)
+        painter.drawPixmap(offset, pixmap)
+        painter.setClipPath(art.squircle(box.adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN), 26))
+        art.glow(painter, self.light, 210, QColor("#ffffff"), 0.085 * self.lift.value)
+        painter.restore()
+
+
+class Depth(QObject):
+    """Makes the panes under the mouse lean. ``panes`` gives the ones on show."""
+
+    MOST = 2.6            # degrees
+    FRAME_MS = 16
+
+    def __init__(self, parent: QWidget, panes):
+        super().__init__(parent)
+        self._panes = panes
+        self._leans: Dict[QWidget, Lean] = {}
+        self._clock = QTimer(self)
+        self._clock.setInterval(self.FRAME_MS)
+        self._clock.timeout.connect(lambda: self.step(QCursor.pos(), self.FRAME_MS / 1000))
+
+    def start(self) -> None:
+        self._clock.start()
+
+    def stop(self) -> None:
+        self._clock.stop()
+        for pane in list(self._leans):
+            self._forget(pane)
+
+    def _forget(self, pane: QWidget) -> None:
+        lean = self._leans.pop(pane)
+        try:
+            if pane.graphicsEffect() is lean:
+                pane.setGraphicsEffect(None)
+        except RuntimeError:
+            pass  # the pane or the effect is gone already
+
+    def step(self, mouse, dt: float) -> None:
+        """One frame, with the mouse at a point of the screen."""
+        over = None
+        for pane in self._panes():
+            if pane.isVisible() and pane.window().isActiveWindow() and pane.rect().contains(pane.mapFromGlobal(mouse)):
+                over = pane
+                break
+        if over is not None and over not in self._leans and over.graphicsEffect() is None:
+            self._leans[over] = Lean(over)
+            over.setGraphicsEffect(self._leans[over])
+        for pane, lean in list(self._leans.items()):
+            try:
+                if pane.graphicsEffect() is not lean:  # an arrival took its place
+                    del self._leans[pane]
+                    continue
+                inside = pane is over
+                if inside:
+                    at = QPointF(pane.mapFromGlobal(mouse))
+                    share = min(1.0, 420 / max(1, pane.width()))  # a wide pane leans less
+                    lean.y.target = (at.x() / pane.width() - 0.5) * 2 * self.MOST * share
+                    lean.x.target = -(at.y() / pane.height() - 0.5) * 2 * self.MOST
+                    lean.light = at
+                else:
+                    lean.x.target = lean.y.target = 0.0
+                lean.lift.target = 1.0 if inside else 0.0
+                springs = (lean.x, lean.y, lean.lift)
+                resting = all(abs(s.target - s.value) < 0.01 and abs(s.velocity) < 0.02 for s in springs)
+                if resting and not inside:
+                    self._forget(pane)
+                elif not resting:
+                    for spring in springs:
+                        spring.step(dt)
+                    lean.update()
+            except RuntimeError:
+                self._leans.pop(pane, None)
+
+
 class _Arrival(QGraphicsEffect):
-    """The widget on its way in: a little to the side, smaller and see-through."""
+    """The widget on its way in: a little to the side, leaning back, smaller and see-through."""
 
     def __init__(self, parent: QWidget, dx: float, dy: float):
         super().__init__(parent)
         self.dx, self.dy, self.k = dx, dy, 0.0
 
     def boundingRectFor(self, rect: QRectF) -> QRectF:
-        return rect.adjusted(-abs(self.dx), -abs(self.dy), abs(self.dx), abs(self.dy))
+        return rect.adjusted(-abs(self.dx) - 10, -abs(self.dy) - 10, abs(self.dx) + 10, abs(self.dy) + 10)
 
     def draw(self, painter: QPainter) -> None:
         if self.k <= 0:
@@ -134,9 +231,10 @@ class _Arrival(QGraphicsEffect):
         centre = QPointF(offset) + QPointF(pixmap.width(), pixmap.height()) / (2 * pixmap.devicePixelRatio())
         painter.save()
         painter.setOpacity(min(1.0, self.k * 1.25))
-        painter.translate(centre + QPointF(self.dx * rest, self.dy * rest))
-        painter.scale(1 - 0.05 * rest, 1 - 0.05 * rest)
-        painter.translate(-centre)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(self.dx * rest, self.dy * rest)
+        turned = 26 * rest
+        painter.setTransform(leaning(centre, turned if abs(self.dy) > abs(self.dx) else 0.0, 0.0 if not self.dx else math.copysign(turned, self.dx), 1 - 0.07 * rest), True)
         painter.drawPixmap(offset, pixmap)
         painter.restore()
 

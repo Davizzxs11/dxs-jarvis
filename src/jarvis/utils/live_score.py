@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .briefing import USER_AGENT, parse_games
 
@@ -16,6 +16,10 @@ class MatchNews:
     kind: str               # start, goal, against, end
     title: str
     text: str
+    home: str = ""
+    away: str = ""
+    before: Tuple[int, int] = (0, 0)
+    score: Tuple[int, int] = (0, 0)
 
 
 def today(team: str, get: Optional[Callable] = None, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
@@ -57,7 +61,8 @@ class MatchWatch:
             mine, theirs = (home, away) if at_home else (away, home)
             was_mine, was_theirs = (before[1], before[2]) if at_home else (before[2], before[1])
             if mine > was_mine:
-                found.append(MatchNews("goal", f"GOOOL do {game['home'] if at_home else game['away']}!", line(game)))
+                found.append(MatchNews("goal", f"GOOOL do {game['home'] if at_home else game['away']}!", line(game),
+                                       game["home"], game["away"], before[1:], now[1:]))
             elif theirs > was_theirs:
                 found.append(MatchNews("against", f"Gol do {game['away'] if at_home else game['home']}", line(game)))
             elif mine < was_mine or theirs < was_theirs:

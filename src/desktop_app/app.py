@@ -2956,8 +2956,11 @@ class JarvisSystemTray:
     def _on_reminder_due(self, text: str) -> None:
         """Alert for a due reminder: sound, notification and the notch."""
         print(f"⏰ Lembrete: {text}", flush=True)
+        from desktop_app.dxs_sounds import sounds
         try:
-            if sys.platform == "win32":
+            if sounds.enabled:
+                sounds.play("lembrete", even_quiet=True)
+            elif sys.platform == "win32":
                 import winsound
                 winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
             else:

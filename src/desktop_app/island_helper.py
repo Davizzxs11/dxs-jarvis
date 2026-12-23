@@ -26,6 +26,7 @@ from jarvis.utils.watchful import Notice, Watch
 from desktop_app import island_art as art
 from desktop_app.dxs_ui import start_painting
 from desktop_app.island_art import alpha
+from desktop_app.dxs_sounds import sounds
 from desktop_app.island_tools import IslandTools
 from desktop_app.island_world import IslandWorld
 from desktop_app.notch import Tip, elide
@@ -193,6 +194,9 @@ class IslandHelper(QObject):
                 self.world.attach()
             self.world.configure(cfg)
             notch.pet_on, notch.beat_on = bool(cfg.dxs_pet), bool(cfg.dxs_beat)
+            notch.pet_wear, notch.leaves, notch.volume_on = cfg.dxs_pet_wear, cfg.dxs_leave_time, bool(cfg.dxs_volume)
+            notch.sound_fn = sounds.play
+        sounds.enabled, self.tools.shows_on = bool(cfg.dxs_sounds), bool(cfg.dxs_shows)
         if not self._watch_timer.isActive():
             self._watch_timer.start()
 
@@ -373,9 +377,12 @@ class IslandHelper(QObject):
     # ── scenes ───────────────────────────────────────────────────────
     def set_scene(self, name: str) -> None:
         scene, notch = SCENES[name], self.notch()
-        self.quiet = scene.quiet
+        self.quiet = sounds.quiet = scene.quiet
+        sounds.play(name, even_quiet=True)
+        self.tools.entrance(name)
         if notch is None:
             return
+        notch.gaming = name == "jogo"
         notch.set_scene_theme(scene.theme)
         notch.pet_quiet = name == "dormir"
         if name == "dormir":

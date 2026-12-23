@@ -238,7 +238,7 @@ def test_choices_follow_the_config(island, make):
     helper = make()
     cfg = SimpleNamespace(dxs_copy_help=False, dxs_notices=False, dxs_leave_time="16:00", dxs_lyrics=True, dxs_island_theme="gelo",
                           dxs_pet=True, dxs_beat=False, dxs_video=True, dxs_video_fullscreen=False, dxs_video_pauses_music=True, dxs_duck=False,
-                          dxs_score=False, dxs_team="", dxs_fps=False, dxs_se_token="")
+                          dxs_score=False, dxs_team="", dxs_fps=False, dxs_se_token="", dxs_pet_wear="auto", dxs_volume=False, dxs_sounds=False, dxs_shows=False)
     helper.configure(cfg)
     assert island.theme == "gelo" and island.lyrics_on and island.pet_on and helper.watch.leave_time == "16:00"
 

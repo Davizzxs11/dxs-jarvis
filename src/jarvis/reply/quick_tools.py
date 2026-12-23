@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from typing import Callable, Optional, Tuple
 
 from ..debug import debug_log
-from ..utils.life_log import LifeLog, spoken_minutes
+from ..utils.life_log import CLOTHES_WON, LifeLog, spoken_minutes
 from ..utils.routines import RoutineStore, parse_teaching
 from ..utils.sums import answer_sum
 from .quick_commands import normalise, strip_addressing
@@ -34,6 +34,11 @@ _SIMPLE = (
     ("trophies", None, re.compile(_SHOW + r"(?:minhas\s+)?(?:conquistas|trofeus)|" + _SHOW + r"meus\s+trofeus")),
     ("pet", True, re.compile(r"(?:mostra|cade|chama|volta|liga)\s+(?:o\s+)?(?:bichinho|pingo|mascote)")),
     ("pet", False, re.compile(r"(?:esconde|tira|guarda|desliga)\s+(?:o\s+)?(?:bichinho|pingo|mascote)")),
+    ("wardrobe", None, re.compile(_SHOW + r"(?:guarda\s+roupa|roupas?|armario|nivel|fase)(?:\s+d[eo]\s+(?:pingo|bichinho))|" + _SHOW + r"guarda\s+roupa")),
+    ("wear", "nada", re.compile(r"(?:tira|tire|remove)\s+(?:a\s+roupa|tudo|o\s+chapeu|a\s+fantasia)\s+do\s+(?:pingo|bichinho)")),
+    ("tour", None, re.compile(r"(?:me\s+)?(?:mostra|mostre|quero\s+ver|ver|roda|passa)\s+(?:todas\s+)?(?:as\s+|suas\s+)?(?:frescuras?|frescurinhas|animacoes|firulas|novidades)(?:\s+(?:novas|todas))?|(?:modo\s+)?demonstracao")),
+    ("sounds", True, re.compile(r"(?:liga|ligue|ativa|volta)\s+(?:os\s+|seus\s+)?sons(?:\s+(?:do\s+jarvis|dxs|da\s+ilha))?")),
+    ("sounds", False, re.compile(r"(?:desliga|desligue|desativa|tira|para\s+com)\s+(?:os\s+|seus\s+)?sons(?:\s+(?:do\s+jarvis|dxs|da\s+ilha))?")),
     ("opening", None, re.compile(r"(?:mostra|toca|passa|ver)\s+(?:a\s+)?abertura(?:\s+(?:da\s+)?dxs)?")),
     ("routines", None, re.compile(_SHOW + r"(?:minhas\s+)?rotinas")),
 )
@@ -47,10 +52,14 @@ _IDEAS = re.compile(r"(?:me\s+)?(?:da|de|manda|sugere|quero|gera)\s+(?:umas\s+|a
                     r"(?:\s+(?:sobre|de|do|da)\s+(?P<about>.+))?")
 _TITLES = re.compile(r"(?:me\s+)?(?:faz|faca|cria|gera|escreve|da|manda|quero)\s+(?:o\s+|um\s+|uns\s+)?titulos?(?:\s+(?:e\s+)?(?:a\s+)?descricao)?(?:\s+(?:e\s+)?(?:as\s+)?tags)?"
                      r"\s+(?:pro|para\s+o|pra|para|do|de)\s+(?:um\s+|meu\s+)?video\s+(?:sobre\s+|de\s+|do\s+|da\s+|que\s+)?(?P<about>.+)")
+_WEAR = re.compile(r"(?:poe|ponha|bota|bote|coloca|coloque|veste|vista)\s+(?:os?\s+|as?\s+|uma?\s+|roupa\s+(?:de\s+)?)*(?P<what>.+?)\s+(?:no|na\s+cabeca\s+do)\s+(?:pingo|bichinho)")
+# as spoken -> key of the wardrobe
+_CLOTHES = {"automatica": "auto", "fone": "fone", "oculos": "oculos", "capacete": "capacete", "gorro": "gorro", "touca": "gorro", "cartola": "cartola", "chapeu": "cartola",
+            "coroa": "coroa", "capa": "capa", "cabelo de fogo": "chama", "fogo": "chama", "aureola": "aureola"}
 # What stays out of the conversation kept for the hosted model.
 _LOCAL_ONLY = {"note", "notes", "note_gone", "wifi", "ip", "teach", "routines", "forget"}
 _ISLAND = {"slow": "Já vou ver o que está puxando.", "broom": "Deixa eu dar uma olhada nas suas pastas.", "colour": "Clica na cor que você quer.",
-           "ocr": "Marca com o mouse o pedaço que tem o texto.", "trophies": "Olha suas conquistas na ilha.", "opening": "Luz, câmera…"}
+           "ocr": "Marca com o mouse o pedaço que tem o texto.", "trophies": "Olha suas conquistas na ilha.", "opening": "Luz, câmera…", "wardrobe": "Olha o guarda-roupa dele.", "tour": "Senta que lá vem. Dura um minutinho."}
 
 
 def _original_tail(text: str, plain_tail: str) -> str:
@@ -68,15 +77,15 @@ def parse_tool(text: str, routines: Optional[RoutineStore] = None) -> Optional[R
     lesson = parse_teaching(text)
     if lesson:
         return ("teach", lesson)
-    note = _NOTE.match(text)
-    if note and not _NOTE_KEEP.match(note.group("text")):
-        return ("note", (note.group("text").strip(), "ideia" if note.group("idea") else "nota"))
     t = strip_addressing(text)
-    if not t or len(t) > 220:
-        return None
     for what, detail, pattern in _SIMPLE:
         if pattern.fullmatch(t):
             return (what, detail)
+    note = _NOTE.match(text)
+    if note and not _NOTE_KEEP.match(note.group("text")):
+        return ("note", (note.group("text").strip(), "ideia" if note.group("idea") else "nota"))
+    if not t or len(t) > 220:
+        return None
     for what, pattern in (("forget", _FORGET), ("ideas", _IDEAS), ("titles", _TITLES), ("notes", _NOTES), ("played", _PLAYED), ("recap", _RECAP)):
         found = pattern.fullmatch(t)
         if not found:
@@ -89,6 +98,12 @@ def parse_tool(text: str, routines: Optional[RoutineStore] = None) -> Optional[R
         if what == "notes":
             return (what, (said["about"] or said["other"] or "", "ideia" if said["kind"] == "ideias" else ""))
         return (what, said.get("when") or said.get("when2") or "")
+    found = _WEAR.fullmatch(t)
+    if found:
+        said = found.group("what")
+        key = next((key for word, key in _CLOTHES.items() if said.startswith(word)), None)
+        if key:
+            return ("wear", key)
     answer = answer_sum(text)
     if answer:
         return ("sum", answer)
@@ -200,5 +215,17 @@ def run_tool(request: Request, tell: Callable[..., None], save: Callable[[dict],
         save({"dxs_pet": bool(detail)})
         tell("choices")
         return "O Pingo tá aqui." if detail else "O Pingo foi descansar."
+    if what == "sounds":
+        save({"dxs_sounds": bool(detail)})
+        tell("choices")
+        return "Sons ligados." if detail else "Tirei os sons."
+    if what == "wear":
+        needed = CLOTHES_WON.get(str(detail))
+        trophy = next((trophy for trophy, day, _ in log.trophies() if trophy.key == needed and not day), None)
+        if trophy is not None:
+            return f"Essa ele ainda não tem. Vem com a conquista “{trophy.title}”: {trophy.text.lower()}."
+        save({"dxs_pet_wear": str(detail)})
+        tell("choices")
+        return "Ficou uma graça." if detail != "nada" else "Pronto, tirei."
     tell(what)
     return _ISLAND[what]

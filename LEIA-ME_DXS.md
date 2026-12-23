@@ -64,6 +64,19 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 - **Pingo**: o bichinho da ilha. Dorme à noite, dança com a música e pula quando você clica nele. "Esconde o Pingo" tira ele.
 - **Abertura DXS**: toca na primeira vez que o Jarvis liga no dia. Um clique pula. "Mostra a abertura" repete.
 
+### Frescuras
+
+Fala **"mostra as frescuras"** (ou clica em **Ver todas as animações**, nas Configurações) e ele passa todas, em pouco mais de um minuto.
+
+- **Ilha elástica**: segura num pedaço vazio dela, puxa e solta.
+- **Volume líquido**: mexeu no volume do PC, a ilha enche até ele.
+- **Temas**: o gelo fecha pelos lados, a lava escorre, o neon liga piscando.
+- **Clima de verdade**: gota no vidro quando chove, clarão na tempestade, e o sol anda pela ilha na hora certa, com o céu queimando no nascer e no pôr do sol.
+- **Gol**: a bola cruza a ilha, estufa a rede e o placar vira.
+- **Pingo**: sozinho ele passeia, boceja, faz malabarismo e se balança embaixo da ilha. Come pipoca no vídeo e se assusta com barulho alto. "Guarda-roupa do Pingo" mostra as roupas e a fase dele. "Põe a coroa no Pingo", "tira a roupa do Pingo". Algumas vêm com as conquistas. Ele evolui em 5 fases conforme você usa o Jarvis.
+- **Tela toda**: "modo jogo", "modo foco" e "vou dormir" têm uma entrada de 2 a 4 segundos. O clique passa por elas e não aparecem sobre jogo em tela cheia. Antes da live tem 3, 2, 1, e um clique cancela.
+- **Sons DXS**: "desliga os sons" tira todos.
+
 ### Vídeo, jogo e live
 
 - **Vídeo e música**: começou um vídeo, o Spotify para. Acabou, a música volta. Se você der play por cima, ele deixa os dois. E o som baixa enquanto o Jarvis fala ou te ouve.

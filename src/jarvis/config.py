@@ -336,6 +336,10 @@ class Settings:
     dxs_phone_chat: str
     dxs_phone_code: str
     dxs_pet: bool
+    dxs_pet_wear: str
+    dxs_volume: bool
+    dxs_sounds: bool
+    dxs_shows: bool
     dxs_video: bool
     dxs_video_fullscreen: bool
     dxs_beat: bool
@@ -809,6 +813,10 @@ def get_default_config() -> Dict[str, Any]:
         "dxs_phone_code": "",  # Code shown while pairing
         "dxs_pet": True,  # Pingo, the little creature that lives in the island
         "dxs_beat": True,  # The island follows how loud the music is
+        "dxs_pet_wear": "auto",  # What Pingo wears; auto follows the day, the weather and the scene
+        "dxs_volume": True,  # The volume of the PC shown as liquid in the island
+        "dxs_sounds": True,  # The sounds of DXS Jarvis
+        "dxs_shows": True,  # Scenes and the count of the live over the whole screen
         "dxs_opening": True,  # The DXS opening, on the first start of the day
     }
 
@@ -1207,6 +1215,10 @@ def load_settings() -> Settings:
         dxs_phone_chat=str(merged.get("dxs_phone_chat", "") or "").strip(),
         dxs_phone_code=str(merged.get("dxs_phone_code", "") or "").strip(),
         dxs_pet=bool(merged.get("dxs_pet", True)),
+        dxs_pet_wear=str(merged.get("dxs_pet_wear", "auto") or "auto").strip().lower(),
+        dxs_volume=bool(merged.get("dxs_volume", True)),
+        dxs_sounds=bool(merged.get("dxs_sounds", True)),
+        dxs_shows=bool(merged.get("dxs_shows", True)),
         dxs_beat=bool(merged.get("dxs_beat", True)),
         dxs_opening=bool(merged.get("dxs_opening", True)),
     )

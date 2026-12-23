@@ -52,7 +52,7 @@ class Pc(PcBackend):
 
 def settings(**changes):
     values = dict(dxs_copy_help=False, dxs_notices=False, dxs_leave_time="", dxs_lyrics=False, dxs_island_theme="padrao", dxs_pet=False, dxs_beat=False, dxs_video=True,
-                  dxs_video_fullscreen=False, dxs_video_pauses_music=True, dxs_duck=False, dxs_score=False, dxs_team="", dxs_fps=False, dxs_se_token="",
+                  dxs_video_fullscreen=False, dxs_video_pauses_music=True, dxs_duck=False, dxs_score=False, dxs_team="", dxs_fps=False, dxs_se_token="", dxs_pet_wear="auto", dxs_volume=False, dxs_sounds=False, dxs_shows=False,
                   dxs_kick="", dxs_twitch="", dxs_youtube="", dxs_phone_key="", dxs_phone_chat="", dxs_phone_code="")
     return SimpleNamespace(**{**values, **changes})
 
@@ -321,7 +321,19 @@ def test_going_on_the_air_needs_the_click(qapp, world, monkeypatch):
     assert FakeObs.asked == []
     world.helper._sheet.confirm_button.click()
     wait(qapp, lambda: world.helper.said)
-    assert FakeObs.asked == ["StartStream"] and "ao vivo" in world.helper.said[0]
+    assert FakeObs.asked == ["GetStreamStatus", "StartStream"] and "ao vivo" in world.helper.said[0]
+
+
+def test_the_count_before_the_live_can_be_given_up(qapp, world, monkeypatch):
+    monkeypatch.setattr(world_module, "Obs", FakeObs)
+    monkeypatch.setattr(FakeObs, "asked", [])
+    world.helper.tools.shows_on = True
+    world.helper.handle({"action": "live_on"})
+    world.helper._sheet.confirm_button.click()
+    wait(qapp, lambda: world.helper.tools._show_now is not None)
+    world.helper.tools._show_now.skip()
+    wait(qapp, lambda: world.helper.said)
+    assert FakeObs.asked == ["GetStreamStatus"] and world.helper.tools._show_now is None
 
 
 def test_the_island_shows_the_time_on_the_air(qapp, world, monkeypatch):
