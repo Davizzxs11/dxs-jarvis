@@ -1,3 +1,4 @@
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -134,8 +135,13 @@ def _isolate_dxs_data(tmp_path_factory, monkeypatch):
     from jarvis.utils import dxs_stores
 
     real, sandbox = dxs_stores.data_dir, tmp_path_factory.mktemp("dxs_data")
-    chosen = lambda cfg: str(getattr(cfg, "db_path", "") or "") not in ("", ":memory:")  # noqa: E731
-    monkeypatch.setattr(dxs_stores, "data_dir", lambda cfg=None: real(cfg) if chosen(cfg) else sandbox)
+
+    def data_dir(cfg=None):
+        path = getattr(cfg, "db_path", None)
+        chosen = isinstance(path, (str, Path)) and os.path.isabs(str(path))  # mocks and ":memory:" name no folder
+        return real(cfg) if chosen else sandbox
+
+    monkeypatch.setattr(dxs_stores, "data_dir", data_dir)
 
 
 @pytest.fixture(scope="session")
