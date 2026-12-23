@@ -29,6 +29,7 @@ from jarvis.config import (
     SUPPORTED_CHAT_MODELS,
 )
 from jarvis.debug import debug_log
+from jarvis.utils.scenes import PERSONALITIES, THEMES
 from desktop_app.themes import apply_theme
 from desktop_app.mcp_catalogue import CATALOGUE, CATALOGUE_BY_NAME, MCPEntry
 from desktop_app.whisper_models import settings_model_choices
@@ -148,6 +149,24 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("dxs_team", "Seu time",
       "Time de futebol que aparece primeiro nos jogos do dia",
       "dxs", "str")
+    f("dxs_island_theme", "Tema da ilha",
+      "Automático usa o visual normal e se veste de Natal em dezembro",
+      "dxs", "choice", choices=list(THEMES.items()))
+    f("dxs_personality", "Personalidade",
+      "Como o Jarvis fala com você",
+      "dxs", "choice", choices=list(PERSONALITIES.items()))
+    f("dxs_notices", "Avisos sozinho",
+      "Avisa se o PC esquentar, se for chover na sua hora de sair e quando um download terminar",
+      "dxs", "bool")
+    f("dxs_leave_time", "Hora de sair",
+      "Usada no aviso de chuva, por exemplo 17:15 (vazio: sem esse aviso)",
+      "dxs", "str")
+    f("dxs_copy_help", "Ajuda com o que eu copio",
+      "Oferece traduzir, resumir ou responder. O texto só vai pra IA quando você clica",
+      "dxs", "bool")
+    f("dxs_lyrics", "Letra da música na ilha",
+      "Mostra a letra no tempo da música do Spotify. O nome da música é consultado no LRCLIB",
+      "dxs", "bool")
 
     # --- LLM & AI Models ---
     model_choices = [(mid, info["name"]) for mid, info in SUPPORTED_CHAT_MODELS.items()]

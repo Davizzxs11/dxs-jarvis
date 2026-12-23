@@ -228,7 +228,15 @@ def original_words(text: str, normalised_tail: str) -> str:
 
 def try_quick_command(text: str, cfg, *, backend=None,
                       client_factory: Optional[Callable] = None) -> Optional[str]:
-    """Run a recognised music or web command; returns the reply, or None to use the LLM."""
+    """Run a recognised command; returns the reply, or None to use the LLM."""
+    from .quick_life import parse_life, run_life
+
+    request = parse_life(text)
+    if request is not None:
+        from ..dxs import save_choice, tell_island
+        from ..utils.windows_pc import get_pc_backend
+
+        return run_life(request, cfg, backend or get_pc_backend(), tell_island, save_choice)
     close = parse_close(text)
     if close is not None:
         from ..utils.windows_pc import PcControlError, get_pc_backend

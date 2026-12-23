@@ -1,3 +1,7 @@
-1.13.3
-- O Jarvis comeca a trabalhar na hora, na propria aba do sistema que ja esta aberta, sem abrir outra.
-- Fechar ou recarregar uma aba do sistema nao atrasa mais o proximo pedido.
+1.14.0
+- Ilha com temas: neon, gelo, lava e Natal com neve e pisca-pisca. No automatico ela ja vem de Natal.
+- Pergunta "que erro e esse?" e ele olha a janela, so depois do seu clique.
+- Modo jogo, modo foco e vou dormir. Jeito de falar: mordomo, zoeiro ou serio.
+- "Chrome na esquerda e Spotify na direita", "cade a planilha que mexi ontem?".
+- Copiou um texto, a ilha oferece responder, resumir ou traduzir.
+- Letra da musica no tempo certo e avisos de calor, chuva e download pronto.

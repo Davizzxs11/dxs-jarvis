@@ -40,6 +40,21 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 - **Lembrete na hora certa**: o sino toca com dois botões, **Feito** e **Daqui a 10 min**.
 - Some quando um jogo ou vídeo está em tela cheia. Botão direito abre o menu.
 
+## O que mais ele faz
+
+- **Enxerga a tela**: "que erro é esse?", "o que tá escrito na tela?". Ele mostra a janela que vai olhar e só manda pra IA quando você clica em **Pode olhar**. Janela do sistema da empresa ele não captura.
+- **Cenas**: "modo jogo" (abre Discord e Steam, baixa a música, ilha neon, sem avisos), "modo foco" (fecha o Discord e te chama em 50 minutos), "vou dormir" (pausa a música e pergunta se desliga o PC), "modo normal" volta tudo.
+- **Temas da ilha**: "tema neon", "tema gelo", "tema lava", "tema natal", "tema padrão". No automático, a ilha se veste de Natal em dezembro.
+- **Jeito de falar**: "modo zoeiro", "modo sério", "modo mordomo".
+- **Janelas**: "Chrome na esquerda e Spotify na direita", "maximiza o Excel", "minimiza tudo".
+- **Arquivos**: "cadê a planilha que mexi ontem?", "abre a planilha de cadastros", "acha o pdf do contrato". Procura pelo nome e pela data, só no seu PC.
+- **Copiou, ele ajuda**: ao copiar um texto, a ilha oferece **Responder**, **Resumir** ou **Traduzir**. O texto só vai pra IA quando você clica.
+- **Letra da música**: com o Spotify conectado, a letra aparece na gota da música, no tempo certo. Vem do LRCLIB, então nem toda música tem.
+- **Avisos sozinho**: placa de vídeo quente, memória ou disco no limite, chuva na sua hora de sair e download pronto.
+- **Ditado**: segure **Ctrl + Win**, fale e solte. O texto sai onde estiver o cursor, em qualquer programa. Precisa de microfone.
+
+Tudo isso liga e desliga em **Configurações**, no painel.
+
 ## Painel DXS
 
 **Clique na ilha** para abrir o painel (clique de novo, aperte Esc ou clique fora para fechar; o 📌 deixa ele fixo). Ele nasce da própria ilha, e embaixo fica o menu com os ícones de cada tela:

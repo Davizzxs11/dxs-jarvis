@@ -26,8 +26,11 @@ from PyQt6.QtWidgets import QApplication, QLineEdit, QMenu, QWidget
 from jarvis.activity import JarvisState, get_jarvis_state
 from jarvis.debug import debug_log
 from jarvis.utils.briefing import date_spoken
+from jarvis.utils.lyrics import LyricBook, line_at
+from jarvis.utils.scenes import theme_for
 from desktop_app import island_art as art
-from desktop_app.dxs_ui import arrive, paint_icon
+from desktop_app import island_themes as themes
+from desktop_app.dxs_ui import app_tile, arrive, paint_icon
 from desktop_app.island_art import AMBER, INK, Weight, alpha, sans, tight
 from desktop_app.themes import apply_theme
 
@@ -61,6 +64,8 @@ FULL_WINDOW = (680, 480)     # room for everything else
 FAST_MS, MUSIC_MS, CALM_MS, HIDDEN_MS = 8, 33, 50, 250
 ANNOUNCE_SECONDS = 4.5       # a new song shows its name for a moment
 SNOOZE_MINUTES = 10
+TIP_SECONDS = 12.0
+LYRIC_W = 290                # the widest a line gets before it wraps
 
 # name, label, icon, colours of its tile
 SHORTCUTS = (
@@ -154,7 +159,31 @@ class MusicInfo:
         return int(min(self.duration_ms, self.progress_ms + extra))
 
 
+@dataclass
+class Tip:
+    """Something Jarvis says on his own, with what can be done about it."""
+    kind: str
+    title: str
+    text: str
+    icon: str = "bell"
+    tones: tuple = ("#8b5cf6", "#5b3fd6")
+    buttons: tuple = ()                                   # (key, label), the first one stands out
+    act: Optional[Callable[[str], None]] = None           # called with the key of the button
+    left: float = TIP_SECONDS                             # counts only while it can be read
+
+
 # ── background workers ──────────────────────────────────────────────────
+
+class _LyricWorker(QThread):
+    """Fetch the lyrics of one song into the book."""
+
+    def __init__(self, book: LyricBook, info: MusicInfo):
+        super().__init__()
+        self._book, self._song = book, (info.title, info.artist, info.duration_ms)
+
+    def run(self):  # pragma: no cover - network
+        self._book.fetch(*self._song)
+
 
 class _WeatherWorker(QThread):
     """Fetch the weather for the configured city or the detected location."""
@@ -284,7 +313,7 @@ class ReminderWatcher(QObject):
 class NotchWindow(QWidget):
     """The floating island: one drop, two while music plays."""
 
-    MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order")
+    MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order", "tip")
 
     def __init__(self, accent: str = "#8b5cf6", hide_in_fullscreen: bool = True,
                  reminder_watcher: Optional[ReminderWatcher] = None, parent=None):
@@ -391,6 +420,14 @@ class NotchWindow(QWidget):
         self._refresh_soon = timer(800, self._on_slow_tick, self._poll_spotify, once=True)
         self._first_poll = timer(1200, self._poll_spotify, self.refresh_weather, once=True)
 
+        # Clothes, lyrics and what Jarvis says on his own
+        self._theme_choice, self._scene_theme = "auto", ""
+        self.lyrics_on = False      # the app turns it on, from the config
+        self._book = LyricBook()
+        self._lyric_worker: Optional[_LyricWorker] = None
+        self._lyric_asked: Dict[tuple, float] = {}
+        self._tips: List[Tip] = []
+
         self._pc_worker: Optional[_PcPollWorker] = None
         self._spotify_worker: Optional[_SpotifyNowWorker] = None
         self._weather_worker: Optional[_WeatherWorker] = None
@@ -440,6 +477,28 @@ class NotchWindow(QWidget):
         self._ensure_visible_for_event()
         self.update()
 
+    def show_tip(self, tip: Tip) -> None:
+        """Queue something to say. A newer one of the same kind takes its place."""
+        self._tips = [old for old in self._tips if old.kind != tip.kind] + [tip]
+        self.update()
+
+    def drop_tip(self, kind: str) -> None:
+        self._tips = [tip for tip in self._tips if tip.kind != kind]
+
+    def set_theme(self, choice: str) -> None:
+        """The configured theme ("auto" follows the calendar)."""
+        self._theme_choice = choice
+        self.update()
+
+    def set_scene_theme(self, theme: str) -> None:
+        """A scene dresses the island until another one, "" gives the configured theme back."""
+        self._scene_theme = theme
+        self.update()
+
+    @property
+    def theme(self) -> str:
+        return self._scene_theme or theme_for(self._theme_choice, datetime.now())
+
     def open_composer(self, draft: str = "") -> None:
         """Open the island ready to type (global shortcut or a shortcut button)."""
         self._pinned = True
@@ -455,6 +514,8 @@ class NotchWindow(QWidget):
     def open_sheet(self, sheet: QWidget) -> None:
         """Show ``sheet`` inside the island until ``close_sheet``. Its height leads the island's."""
         if self._sheet is not sheet:
+            if self._sheet is not None:
+                self._sheet.hide()
             self._sheet = sheet
             sheet.setParent(self)
             sheet.hide()
@@ -526,7 +587,7 @@ class NotchWindow(QWidget):
             spring.snap()
         mode = self._mode()
         self._mix = {m: 1.0 if m == mode else 0.0 for m in self.MODES}
-        self._reveal = 1.0 if mode in ("panel", "alert") else 0.0
+        self._reveal = 1.0 if mode in ("panel", "alert", "tip") else 0.0
         self._playing = 1.0 if self._music_info() else 0.0
         self._energy = 1.0 if self._state in _VOICE_STATES + _BUSY_STATES else 0.0
         self._tick_clock(0.0)
@@ -609,6 +670,8 @@ class NotchWindow(QWidget):
             return "order"
         if self._panel_open:
             return "bar"
+        if self._tips and not self._composing() and not self._reply_active() and self._state not in _VOICE_STATES + _BUSY_STATES:
+            return "tip"
         if (self._hovered and not self._hover_blocked) or self._composing():
             return "panel"
         if self._reply_active():
@@ -623,7 +686,7 @@ class NotchWindow(QWidget):
     def _palette(self, music: bool = False) -> List[QColor]:
         if (music or self._music_info()) and self._colours:
             return self._colours
-        return art.companions(self.accent)
+        return themes.palette(self.theme) or art.companions(self.accent)
 
     def _bar_width(self) -> float:
         width = 14 + 24 + 10 + art.clock_width(sans(17, Weight.Bold)) + 16
@@ -637,6 +700,49 @@ class NotchWindow(QWidget):
     def _reply_lines(self) -> list:
         return art.lay_out(self._reply["text"], sans(16), REPLY_W - 78 - 24, 5)
 
+    def _tip_lines(self) -> list:
+        return art.lay_out(self._tips[0].text, sans(14), REPLY_W - 82 - 46, 2) if self._tips else []
+
+    # ── lyrics ───────────────────────────────────────────────────────
+    def _ask_lyrics(self) -> None:
+        """Look the song up once; a failed connection is tried again a minute later."""
+        info = self._api_music
+        if not self.lyrics_on or info is None or not info.playing or not info.duration_ms:
+            return
+        song, now = (info.title, info.artist), _time.monotonic()
+        busy = self._lyric_worker is not None and self._lyric_worker.isRunning()
+        if busy or self._book.known(*song) is not None or now - self._lyric_asked.get(song, -99.0) < 60:
+            return
+        self._lyric_asked = {song: now}
+        self._lyric_worker = _LyricWorker(self._book, info)
+        self._lyric_worker.start()
+
+    def _lyric(self) -> Optional[dict]:
+        """The line being sung: its rows, how much has passed, how long it is on and the rows before it."""
+        info = self._api_music
+        if not self.lyrics_on or info is None or not info.playing or _time.monotonic() < self._announce_until:
+            return None
+        lines = self._book.known(info.title, info.artist)
+        if not lines:
+            return None
+        position = info.position_ms(_time.monotonic()) + 120  # the eye reads a little ahead
+        index, passed = line_at(lines, position)
+        if index < 0 or not lines[index].text or position - lines[index].start_ms > 12000:
+            return None
+        return {"rows": self._lyric_rows(lines[index].text), "passed": passed, "age": (position - lines[index].start_ms) / 1000,
+                "before": self._lyric_rows(lines[index - 1].text) if index and lines[index - 1].text else []}
+
+    @staticmethod
+    def _lyric_rows(text: str) -> list:
+        """One big row, or two smaller ones: (text, font, width)."""
+        font = sans(14, Weight.DemiBold)
+        width = art.text_width(text, font)
+        if width <= LYRIC_W:
+            return [(text, font, width)]
+        font = sans(12, Weight.DemiBold)
+        rows = [" ".join(word for word, _x, _start in row) for row in art.lay_out(text, font, LYRIC_W, 2)]
+        return [(row, font, art.text_width(row, font)) for row in rows]
+
     def _panel_height(self) -> int:
         return 14 + 98 + 10 + (92 if self._player_info() else 60) + 12 + 70 + 10 + 44 + 14
 
@@ -648,6 +754,9 @@ class NotchWindow(QWidget):
             size, radius = (self._sheet.width(), self._sheet.height()), 34
         elif mode == "panel":
             size, radius = (PANEL_W, self._panel_height()), 34
+        elif mode == "tip":
+            rows = len(self._tip_lines())
+            size, radius = (REPLY_W, 50 + 19 * rows + (46 if self._tips[0].buttons else 2)), 32
         elif mode == "reply" and self._reply is None:
             size, radius = (min(REPLY_W, max(210, 86 + art.text_width(self._pending["heard"], sans(14)))), 62), 31
         elif mode == "reply":
@@ -667,7 +776,8 @@ class NotchWindow(QWidget):
             name = max(art.text_width(info.title, sans(14, Weight.Bold)), art.text_width(info.artist, sans(12)))
             self._drop_w.target = min(290.0, 46 + name + 54)
         else:
-            self._drop_w.target = 76.0
+            lyric = self._lyric() if self._split.target else None
+            self._drop_w.target = 94.0 + max(width for _, _, width in lyric["rows"]) if lyric else 76.0
         self._scale.target = 1.05 if self._near and mode == "bar" and not self._panel_open else 1.0
 
     # ── geometry ─────────────────────────────────────────────────────
@@ -766,6 +876,8 @@ class NotchWindow(QWidget):
             self._alert_until = 0.0
         elif mode == "reply":
             self._open_panel("chat")
+        elif mode == "tip":
+            self._act("tip:")
         elif mode not in ("panel", "order"):
             self._open_panel(None)
 
@@ -793,6 +905,11 @@ class NotchWindow(QWidget):
             self._dismiss()
             if self.briefing_fn is not None:
                 self.briefing_fn()
+        elif name.startswith("tip:"):
+            self._hover_blocked = True
+            tip = self._tips.pop(0) if self._tips else None
+            if tip is not None and tip.act is not None and name != "tip:":
+                tip.act(name[4:])
         elif name in ("done", "snooze"):
             if name == "snooze" and self._reminders is not None and self._alert_text:
                 self._reminders.snooze(self._alert_text, SNOOZE_MINUTES)
@@ -830,7 +947,7 @@ class NotchWindow(QWidget):
         self._last_frame = now
         self.advance(dt)
         smooth = max(FAST_MS, round(self._cost * 2200))  # never more than half of one core
-        pace = HIDDEN_MS if not self.isVisible() else smooth if self._moving() else max(MUSIC_MS if self._music_info() else CALM_MS, smooth)
+        pace = HIDDEN_MS if not self.isVisible() else smooth if self._moving() else max(MUSIC_MS if self._music_info() or self.theme != "padrao" else CALM_MS, smooth)
         if self._frame_timer.interval() != pace:
             self._frame_timer.setInterval(pace)
         if self.isVisible():
@@ -868,7 +985,11 @@ class NotchWindow(QWidget):
             self._mix[name] += (goal - self._mix[name]) * (1 - math.exp(-dt * (11 if goal else 24)))
             if abs(goal - self._mix[name]) < 0.004:
                 self._mix[name] = goal
-        opened = mode in ("panel", "alert")
+        if mode == "tip" and not self._near:
+            self._tips[0].left -= dt
+            if self._tips[0].left <= 0:
+                self._tips.pop(0)
+        opened = mode in ("panel", "alert", "tip")
         self._reveal = min(1.0, self._reveal + dt * 1.9) if opened else max(0.0, self._reveal - dt * 7)
         active = 1.0 if self._state in _VOICE_STATES + _BUSY_STATES or self._pending else 0.0
         self._energy += (active - self._energy) * (1 - math.exp(-dt * 6))
@@ -971,6 +1092,7 @@ class NotchWindow(QWidget):
                 self._art_url = info.art_url
                 self._colours = art.cover_palette(image, self.accent)
         self._notice_song()
+        self._ask_lyrics()
 
     def refresh_weather(self) -> None:
         if self._weather_worker is not None and self._weather_worker.isRunning():
@@ -1010,8 +1132,9 @@ class NotchWindow(QWidget):
                 whole.addPath(neck)
         self._paint_shadow(p, whole, main, drop, colours, t)
         fill = QLinearGradient(main.topLeft(), main.bottomLeft())
-        fill.setColorAt(0, QColor("#0f0b1a"))
-        fill.setColorAt(1, QColor("#07050d"))
+        theme = self.theme
+        for stop, colour in enumerate(themes.LOOKS[theme].glass):
+            fill.setColorAt(stop, QColor(colour))
         p.fillPath(whole, fill)
 
         p.save()
@@ -1019,20 +1142,22 @@ class NotchWindow(QWidget):
         opened = self._mix["panel"]
         light = 0.2 + 0.22 * self._playing + 0.4 * self._energy + 0.12 * opened
         art.aurora(p, main, [QColor(AMBER), QColor("#ff7a3d")] if self._mix["alert"] > 0.5 else colours, t, light)
+        themes.inside(p, theme, main, t, 1.0 - 0.45 * (1.0 - self._mix["bar"]))
         if self._near and self._mouse is not None:
             art.glow(p, self._light, 150, QColor("#ffffff"), 0.1)
         painters = {"bar": self._paint_bar, "voice": self._paint_voice, "think": self._paint_think,
                     "reply": self._paint_reply, "alert": self._paint_alert, "panel": self._paint_panel,
-                    "order": lambda *_: None}  # the sheet is a widget of its own
+                    "tip": self._paint_tip, "order": lambda *_: None}  # the sheet is a widget of its own
         for mode, amount in self._mix.items():
             if amount > 0.01:
                 p.save()
                 p.setOpacity(amount)
-                p.translate(0, (1 - amount) * (10 if mode in ("panel", "reply", "alert", "order") else 5))
+                p.translate(0, (1 - amount) * (5 if mode in ("bar", "voice", "think") else 10))
                 painters[mode](p, main, t)
                 p.restore()
         p.restore()
         art.glass_edge(p, shape, main)
+        themes.edge(p, theme, shape, main, self._r.value, t)
         art.comet(p, shape, main.center(), colours, t,
                   max(self._mix["think"], self._mix["reply"] if self._pending is not None else 0.0))
         if drop is not None:
@@ -1088,6 +1213,7 @@ class NotchWindow(QWidget):
         p.setOpacity(out)
         p.setClipPath(shape)
         art.aurora(p, rect, colours, t * 1.4, 0.55)
+        themes.inside(p, self.theme, rect, t + 40, 0.8)
         if info is not None and amount > 0.01:
             p.setOpacity(amount)
             cover = QRectF(rect.left() + 6, rect.center().y() - 14, 28, 28)
@@ -1100,7 +1226,11 @@ class NotchWindow(QWidget):
                 p.setPen(QPen(colours[0].lighter(125), 2.2, cap=Qt.PenCapStyle.RoundCap))
                 p.drawArc(ring, 90 * 16, -int(360 * 16 * info.position_ms(_time.monotonic()) / info.duration_ms))
             wide = max(0.0, min(1.0, (rect.width() - 120) / 60))
-            if wide > 0:
+            lyric = self._lyric()
+            if lyric is not None:
+                self._paint_lyric(p, QRectF(cover.right() + 9, rect.top(), rect.width() - 92, rect.height()), lyric, colours)
+                p.setOpacity(amount)
+            elif wide > 0:
                 p.setOpacity(amount * wide)
                 area = QRectF(cover.right() + 9, rect.top() + 4, rect.width() - 92, 17)
                 art.marquee(p, area, sans(14, Weight.Bold), info.title, t, INK)
@@ -1110,7 +1240,35 @@ class NotchWindow(QWidget):
         p.restore()
         p.setOpacity(out)
         art.glass_edge(p, shape, rect)
+        themes.edge(p, self.theme, shape, rect, BAR_H / 2, t)
         p.setOpacity(1.0)
+
+    def _paint_lyric(self, p: QPainter, area: QRectF, lyric: dict, colours: List[QColor]) -> None:
+        """The old line leaves upwards, the new one rises and lights up as it is sung."""
+        base, k = p.opacity(), art.ease_out(lyric["age"] / 0.38)
+        p.save()
+        p.setClipRect(area.adjusted(-3, 3, 3, -3), Qt.ClipOperation.IntersectClip)
+        for rows, dy, strength, sung in ((lyric["before"], -26 * k, 1 - k, 1.0), (lyric["rows"], 26 * (1 - k), k, lyric["passed"])):
+            if strength <= 0.01:
+                continue
+            p.setOpacity(base * strength)
+            total = sum(width for _, _, width in rows) or 1.0
+            told = sung * total
+            for i, (text, font, width) in enumerate(rows):
+                y = area.center().y() + 5 + dy + (i - (len(rows) - 1) / 2) * 15
+                p.setFont(font)
+                p.setPen(alpha(INK, 0.5))
+                p.drawText(QPointF(area.left(), y), text)
+                lit = max(0.0, min(width, told))
+                told -= width
+                if lit > 0:
+                    p.save()
+                    p.setClipRect(QRectF(area.left() - 1, y - 16, lit + 1, 22), Qt.ClipOperation.IntersectClip)
+                    p.setPen(art.blend(colours[0].lighter(160), QColor(INK), 0.65))
+                    p.drawText(QPointF(area.left(), y), text)
+                    p.restore()
+        p.restore()
+        p.setOpacity(base)
 
     def _paint_cover(self, p: QPainter, rect: QRectF, radius: float, t: float, spinning: bool = False) -> None:
         clip = art.squircle(rect, radius)
@@ -1228,6 +1386,55 @@ class NotchWindow(QWidget):
             x = pill.right() + 10
         p.setOpacity(base)
 
+    def _paint_tip(self, p: QPainter, rect: QRectF, t: float) -> None:
+        if not self._tips:
+            return
+        tip, base = self._tips[0], p.opacity()
+        arrived = self._row(0)
+        side = 44 * (0.7 + 0.3 * arrived)
+        centre = QPointF(rect.left() + 42, rect.top() + 40)
+        art.glow(p, centre, 40, QColor(tip.tones[0]), 0.35 + 0.1 * math.sin(t * 2.4))
+        p.save()
+        p.translate(centre)
+        p.rotate(math.sin(t * 1.8) * 4 - 18 * (1 - arrived))
+        app_tile(p, QRectF(-side / 2, -side / 2, side, side), tip.icon, *tip.tones)
+        p.restore()
+        x, width = rect.left() + 78, REPLY_W - 82 - 46
+        p.setOpacity(base * arrived)
+        p.setFont(sans(16, Weight.Bold))
+        p.setPen(QColor(INK))
+        p.drawText(QPointF(x, rect.top() + 32), elide(tip.title, 40))
+        lines = self._tip_lines()
+        p.setFont(sans(14))
+        p.setPen(alpha(INK, 0.72))
+        for i, line in enumerate(lines):
+            p.drawText(QPointF(x, rect.top() + 52 + i * 19), " ".join(word for word, _, _ in line))
+        close = QRectF(rect.right() - 42, rect.top() + 14, 28, 28)
+        self._hot["tip:"] = close
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(alpha("#ffffff", 0.08 + 0.14 * self._lifted("tip:")))
+        p.drawEllipse(close)
+        paint_icon(p, "close", close.adjusted(7, 7, -7, -7), alpha(INK, 0.8))
+        p.setOpacity(base * self._row(1))
+        y = rect.top() + 52 + 19 * len(lines)
+        for i, (key, label) in enumerate(tip.buttons):
+            font = sans(13, Weight.Bold)
+            pill = QRectF(x, y, art.text_width(label, font) + 28, 32)
+            name = f"tip:{key}"
+            self._hot[name] = pill
+            lift = self._lifted(name)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(INK) if i == 0 else alpha("#ffffff", 0.12 + 0.12 * lift))
+            p.drawRoundedRect(pill.adjusted(-2 * lift, -lift, 2 * lift, lift), 17, 17)
+            p.setFont(font)
+            p.setPen(QColor("#1a1030") if i == 0 else QColor(INK))
+            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, label)
+            x = pill.right() + 8
+        p.setOpacity(base)
+        p.setBrush(Qt.BrushStyle.NoBrush)  # the time left runs around the close button
+        p.setPen(QPen(QColor(tip.tones[0]), 2, cap=Qt.PenCapStyle.RoundCap))
+        p.drawArc(close, 90 * 16, int(360 * 16 * max(0.0, min(1.0, tip.left / TIP_SECONDS))))
+
     # ── the open island ──────────────────────────────────────────────
     def _row(self, index: int) -> float:
         """How far row ``index`` has arrived; each starts a little after the one before."""
@@ -1242,7 +1449,7 @@ class NotchWindow(QWidget):
         return value
 
     def _hot_name(self) -> Optional[str]:
-        if self._mouse is None or self._mode() not in ("panel", "alert"):
+        if self._mouse is None or self._mode() not in ("panel", "alert", "tip"):
             return None
         return self._hot_at(self._mouse)
 

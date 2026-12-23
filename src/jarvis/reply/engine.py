@@ -1764,7 +1764,8 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
     action_plan = strip_memory_directives(action_plan)
 
     _assistant_name = str(getattr(cfg, "wake_word", "jarvis") or "jarvis").strip().capitalize()
-    _persona_prompt = build_system_prompt(_assistant_name)
+    from ..dxs import current_personality
+    _persona_prompt = build_system_prompt(_assistant_name, current_personality())
     _plan_in_recovery = False
     _plan_recovery_record = ""
     _recovery_guidance = (_PLAN_RECOVERY_HINT

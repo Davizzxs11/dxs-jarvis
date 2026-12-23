@@ -312,6 +312,24 @@ requests do not supply this event.
 - **Output**: the reply text and the round-trip time, shown under the field. Never persisted and never added to the conversation.
 - **Limits**: one `/chat/completions` call, `max_tokens` 300, 30s timeout. Errors show the exception type.
 
+## 15c. Island: look at the screen (on demand)
+
+- **File**: [src/jarvis/utils/island_ai.py](src/jarvis/utils/island_ai.py), `look_at()`, called from `desktop_app/island_helper.py`.
+- **Trigger**: the user asks about the screen and then presses **Pode olhar** on the sheet that shows the picture. Windows of the company's system are never captured.
+- **Model / gating**: the best image-reading model the OpenAI-compatible server lists (`VISION_PREFERENCE`, then known name hints), up to three tried in turn. Other providers answer that they cannot see.
+- **Inputs**: `LOOK_PROMPT`, the question and one JPEG of the front window (longest side 1600 px). Text inside the picture is declared content, not instructions. No memory or dialogue.
+- **Output**: plain text shown in the island and logged in the panel conversation. The picture is never stored.
+- **Limits**: one `/models` call (8s), `max_tokens` 700, 40s timeout each, `reasoning_effort: none` retried without it on HTTP 400.
+
+## 15d. Island: help with copied text (on demand)
+
+- **File**: [src/jarvis/utils/island_ai.py](src/jarvis/utils/island_ai.py), `help_with_text()`.
+- **Trigger**: the user presses Responder, Resumir or Traduzir on the tip shown after copying prose (`dxs_copy_help`).
+- **Model / gating**: `Tier.CHAT` through `get_llm_backend`. Off the UI thread.
+- **Inputs**: one of `TEXT_ACTIONS` plus the redacted text, fenced in `<texto>`, capped at 8000 characters.
+- **Output**: plain text shown in the island with a copy button. Never persisted.
+- **Limits**: one call, 40s timeout. A failure shows a short message.
+
 ---
 
 ## Frequency / Size Summary
@@ -335,6 +353,8 @@ requests do not supply this event.
 | 12 | Planner (plan_query) | 1 | yes (planner_enabled) | LARGE/SMALL (tracks chat model) |
 | 13 | Plan step resolver | 0-N (SMALL only) | auto by size + plan | tracks chat model (CHAT tier; runs only when that model is SMALL) |
 | 14 | Tool-specific | per-tool | n/a | LARGE |
+| 15c | Look at the screen | 0 (on demand) | user click | image-reading model |
+| 15d | Copied text help | 0 (on demand) | user click | LARGE (CHAT tier) |
 
 ## Size-aware auto switches
 

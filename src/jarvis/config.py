@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from dotenv import load_dotenv
 
+from .utils.scenes import PERSONALITIES, THEMES
+
 
 # ============================================================================
 # SUPPORTED CHAT MODELS - Single Source of Truth
@@ -316,6 +318,12 @@ class Settings:
     dxs_news_feeds: list
     dxs_city: str
     dxs_team: str
+    dxs_island_theme: str
+    dxs_personality: str
+    dxs_notices: bool
+    dxs_leave_time: str
+    dxs_copy_help: bool
+    dxs_lyrics: bool
 
 
 
@@ -529,6 +537,10 @@ def _parse_news_feeds(value) -> list:
         if re.match(r"^https?://", url, re.IGNORECASE) and url not in feeds:
             feeds.append(url)
     return feeds[:8]
+
+
+def _one_of(value: Any, choices, default: str) -> str:
+    return value if isinstance(value, str) and value in choices else default
 
 
 def _parse_whatsapp_contacts(value: Any) -> Dict[str, str]:
@@ -760,6 +772,12 @@ def get_default_config() -> Dict[str, Any]:
         ],
         "dxs_city": "",  # City for the weather, e.g. "Ourinhos, São Paulo" (empty: detected)
         "dxs_team": "",  # Football team mentioned first in the briefing
+        "dxs_island_theme": "auto",  # auto, padrao, neon, gelo, lava, natal
+        "dxs_personality": "mordomo",  # mordomo, zoeiro, serio
+        "dxs_notices": True,  # Jarvis speaks up about heat, rain and finished downloads
+        "dxs_leave_time": "17:15",  # When the work day ends, for the rain notice (empty: never)
+        "dxs_copy_help": True,  # Offer to translate, summarise or answer a copied text
+        "dxs_lyrics": True,  # Synced lyrics in the island while Spotify plays
     }
 
 
@@ -1137,4 +1155,10 @@ def load_settings() -> Settings:
         dxs_news_feeds=_parse_news_feeds(merged.get("dxs_news_feeds")),
         dxs_city=str(merged.get("dxs_city", "") or "").strip()[:80],
         dxs_team=str(merged.get("dxs_team", "") or "").strip()[:40],
+        dxs_island_theme=_one_of(merged.get("dxs_island_theme"), THEMES, "auto"),
+        dxs_personality=_one_of(merged.get("dxs_personality"), PERSONALITIES, "mordomo"),
+        dxs_notices=bool(merged.get("dxs_notices", True)),
+        dxs_leave_time=str(merged.get("dxs_leave_time", "") or "").strip()[:8],
+        dxs_copy_help=bool(merged.get("dxs_copy_help", True)),
+        dxs_lyrics=bool(merged.get("dxs_lyrics", True)),
     )

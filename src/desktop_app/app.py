@@ -123,11 +123,11 @@ def _should_emit_as_log(line: str) -> bool:
     from jarvis.daemon import CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX
 
     from jarvis.tasks import TASK_EVENT_PREFIX
-    from jarvis.dxs import DXS_SAY_PREFIX
+    from jarvis.dxs import DXS_ISLAND_PREFIX, DXS_SAY_PREFIX
     from jarvis.daemon import DXS_SPOKE_PREFIX
     from jarvis.utils.work_orders import DXS_ORDER_PREFIX
     return not line.startswith((CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX, TASK_EVENT_PREFIX,
-                                DXS_SAY_PREFIX, DXS_SPOKE_PREFIX, DXS_ORDER_PREFIX))
+                                DXS_SAY_PREFIX, DXS_SPOKE_PREFIX, DXS_ORDER_PREFIX, DXS_ISLAND_PREFIX))
 
 
 def _background_tasks_enabled() -> bool:
@@ -1172,6 +1172,7 @@ class LogSignals(QObject):
     dxs_say = pyqtSignal(str)
     dxs_spoke = pyqtSignal(str)
     dxs_order = pyqtSignal(str)
+    dxs_island = pyqtSignal(str)
 
     def dispatch_output(self, line: str) -> None:
         """Separate task protocol frames from user-facing activity lines."""
@@ -1832,6 +1833,7 @@ class JarvisSystemTray:
         self.log_signals.dxs_say.connect(self._on_dxs_say)
         self.log_signals.dxs_spoke.connect(self._on_dxs_spoke)
         self.log_signals.dxs_order.connect(self._on_dxs_order)
+        self.log_signals.dxs_island.connect(self._on_dxs_island)
 
         # Create memory viewer window (hidden by default)
         self.memory_viewer = MemoryViewerWindow()
@@ -2424,6 +2426,43 @@ class JarvisSystemTray:
         self._panel_query: Optional[str] = None
         self._start_island_hotkey()
         self._start_orders()
+        self._start_helper()
+
+    # ── the screen, copied text, files, scenes and notices ───────────
+    def _start_helper(self) -> None:
+        from jarvis.config import load_settings
+        from jarvis.utils.windows_pc import get_pc_backend
+        from desktop_app.island_helper import IslandHelper
+
+        if getattr(self, "island_helper", None) is None:
+            self.island_helper = IslandHelper(
+                lambda: getattr(self, "notch_window", None), load_settings, get_pc_backend(),
+                busy=lambda: bool(getattr(self, "order_desk", None) is not None and self.order_desk.active),
+                log=self._log_panel_exchange, open_page=self.open_dxs_panel)
+        self._apply_island_choices()
+
+    def _apply_island_choices(self) -> None:
+        """Theme, lyrics and notices follow the config."""
+        from jarvis.config import load_settings
+        helper = getattr(self, "island_helper", None)
+        if helper is not None:
+            helper.configure(load_settings())
+
+    def _on_dxs_island(self, line: str) -> None:
+        import json
+        from jarvis.dxs import DXS_ISLAND_PREFIX
+        try:
+            request = json.loads(line[len(DXS_ISLAND_PREFIX):])
+        except ValueError:
+            return
+        helper, panel = getattr(self, "island_helper", None), getattr(self, "dxs_panel", None)
+        if helper is None or not isinstance(request, dict):
+            return
+        if panel is not None and panel.isVisible() and request.get("action") in ("look", "files"):
+            panel.close_panel()
+            QTimer.singleShot(450, lambda: helper.handle(request))  # the panel folds away first
+            return
+        helper.handle(request)
 
     # ── work orders of the company's system ──────────────────────────
     def _start_orders(self) -> None:
@@ -2772,6 +2811,7 @@ class JarvisSystemTray:
             change_voice=self._change_voice,
             weather_changed=lambda: notch() and notch().refresh_weather(),
             connect_orders=self.connect_orders,
+            island_changed=self._apply_island_choices,
         )
         self.dxs_panel = DxsPanel(hooks, accent=accent, version=version)
         self.dxs_panel.visibility_changed.connect(
@@ -2858,14 +2898,16 @@ class JarvisSystemTray:
         self._start_clipboard_history(enabled)
 
     def _on_clipboard_changed(self) -> None:
-        if not getattr(self, "_clipboard_history_on", False):
-            return
         from jarvis.utils.dxs_stores import ClipboardHistory, clipboard_path, should_skip_clipboard
         try:
             mime = QApplication.clipboard().mimeData()
             if mime is None or not mime.hasText() or should_skip_clipboard(mime.formats()):
                 return
-            ClipboardHistory(clipboard_path()).add(mime.text())
+            if getattr(self, "_clipboard_history_on", False):
+                ClipboardHistory(clipboard_path()).add(mime.text())
+            helper = getattr(self, "island_helper", None)
+            if helper is not None and not QApplication.clipboard().ownsClipboard():
+                helper.copied(mime.text())
         except Exception as exc:
             debug_log(f"clipboard history failed: {type(exc).__name__}", "desktop")
 
@@ -3466,7 +3508,7 @@ class JarvisSystemTray:
 
         from jarvis.daemon import CHAT_IPC_PREFIX, VOICE_STATUS_IPC_PREFIX
         from jarvis.tasks import TASK_EVENT_PREFIX
-        from jarvis.dxs import DXS_SAY_PREFIX
+        from jarvis.dxs import DXS_ISLAND_PREFIX, DXS_SAY_PREFIX
         from jarvis.daemon import DXS_SPOKE_PREFIX
         from jarvis.utils.work_orders import DXS_ORDER_PREFIX
         process = self.daemon_process
@@ -3497,6 +3539,8 @@ class JarvisSystemTray:
                     self.log_signals.dxs_spoke.emit(line)
                 elif line.startswith(DXS_ORDER_PREFIX):
                     self.log_signals.dxs_order.emit(line)
+                elif line.startswith(DXS_ISLAND_PREFIX):
+                    self.log_signals.dxs_island.emit(line)
                 if _should_emit_as_log(line):
                     self.log_signals.new_log.emit(line)
         except Exception as e:

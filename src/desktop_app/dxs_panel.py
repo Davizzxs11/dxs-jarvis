@@ -41,8 +41,11 @@ from jarvis.utils.dxs_stores import (
     format_bytes, format_uptime, parse_when_text, tasks_path, time_ago,
 )
 from jarvis.utils.reminders import ReminderStore, reminders_path
+from jarvis.utils.scenes import PERSONALITIES, THEMES, theme_for
+from jarvis.utils.watchful import parse_leave_time
 
 from desktop_app import island_art as art
+from desktop_app import island_themes
 from desktop_app.dxs_ui import (
     ACCENT_CHOICES, AMBER, CENTRE, DARK, GREEN, MUTED, RED, RIGHT, TEXT, TEXT2,
     ActionRow, Card, Dock, EmptyState, IconButton, Living, Row, StatusPill, Toggle, TypingDots,
@@ -75,8 +78,8 @@ COLOURS = {key: (first, second) for key, _, _, first, second in NAV_ITEMS}
 SUGGESTIONS = (
     ("clock", "Que horas são em Tóquio?"),
     ("music", "Toca minhas músicas curtidas"),
-    ("bell", "Me lembra de beber água em 30 min"),
-    ("tasks", "Adiciona a tarefa revisar o relatório"),
+    ("search", "Que erro é esse na minha tela?"),
+    ("folder", "Cadê a planilha que mexi ontem?"),
 )
 
 
@@ -205,6 +208,7 @@ class PanelHooks:
         self.change_voice: Optional[Callable[[Optional[str], float, str], bool]] = None  # (model, pace, sample)
         self.weather_changed: Optional[Callable[[], None]] = None
         self.connect_orders: Optional[Callable[[], None]] = None
+        self.island_changed: Optional[Callable[[], None]] = None  # theme, lyrics, notices
         for key, value in kwargs.items():
             setattr(self, key, value)
 
@@ -2431,6 +2435,66 @@ class AccentSwatches(QWidget):
         p.end()
 
 
+class ThemePicker(Living):
+    """The themes of the island as small living islands."""
+
+    chosen = pyqtSignal(str)
+    COLUMNS, ROW = 2, 58
+
+    def __init__(self, accent: QColor, parent=None):
+        super().__init__(parent)
+        self.accent, self.current, self._over = QColor(accent), "auto", ""
+        self.setFixedHeight(self.ROW * -(-len(THEMES) // self.COLUMNS))
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _places(self) -> Dict[str, QRectF]:
+        width = self.width() / self.COLUMNS
+        return {key: QRectF(i % self.COLUMNS * width + 5, i // self.COLUMNS * self.ROW + 9, width - 12, 38) for i, key in enumerate(THEMES)}
+
+    def _at(self, pos: QPointF) -> str:
+        return next((key for key, r in self._places().items() if r.contains(pos)), "")
+
+    def mouseMoveEvent(self, event) -> None:
+        self._over = self._at(event.position())
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        key = self._at(event.position())
+        if key:
+            self.current = key
+            self.update()
+            self.chosen.emit(key)
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p, t = start_painting(self), self.t()
+        for key, r in self._places().items():
+            theme = theme_for(key, datetime.now())
+            shape = art.squircle(r, r.height() / 2)
+            glass = QLinearGradient(r.topLeft(), r.bottomLeft())
+            for stop, colour in enumerate(island_themes.LOOKS[theme].glass):
+                glass.setColorAt(stop, QColor(colour))
+            colours = island_themes.palette(theme) or art.companions(self.accent)
+            if key == self.current:
+                art.glow(p, r.center(), r.width() * 0.6, colours[0], 0.35)
+            p.fillPath(shape, glass)
+            p.save()
+            p.setClipPath(shape)
+            art.aurora(p, r, colours, t, 0.45 if key == self.current or key == self._over else 0.25)
+            island_themes.inside(p, theme, r, t)
+            p.restore()
+            art.glass_edge(p, shape, r)
+            island_themes.edge(p, theme, shape, r, r.height() / 2, t)
+            art.orb(p, QPointF(r.left() + 20, r.center().y()), 9, t, colours, 0.3)
+            write(p, r.adjusted(37, 0, -10, 0), THEMES[key], sans(14, Weight.Bold), TEXT if key == self.current else TEXT2)
+            if key == self.current:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(TEXT), 2))
+                p.drawPath(shape)
+        p.end()
+
+
 VOICES = (("Faber", "pt_BR-faber-medium"), ("Cadu", "pt_BR-cadu-medium"), ("Jeff", "pt_BR-jeff-medium"))
 PACES = (("Calmo", 1.02), ("Normal", 0.9), ("Rápido", 0.78))
 VOICE_SAMPLE = "Oi, eu sou o Jarvis. Agora são 10:30, faz 25° e você tem 2 tarefas pra hoje."
@@ -2514,6 +2578,7 @@ class SettingsPage(Page):
                             ("folder", "Pasta de dados", COLOURS["clipboard"], "open_data_dir"),
                             ("power", "Reiniciar o Jarvis", ("#ff7b7b", "#d92d4a"), "restart_jarvis")))
 
+        self.body.addLayout(self._ways())
         columns = QHBoxLayout()
         columns.setSpacing(GAP)
         about = AboutCard(panel)
@@ -2524,7 +2589,61 @@ class SettingsPage(Page):
             column.addWidget(cards[1], 1)
             columns.addLayout(column, 1)
         self.body.addLayout(columns, 1)
-        self.cards = [profile, look, system, links, voice, about]
+        self.cards += [profile, look, system, links, voice, about]
+
+    def _ways(self) -> QHBoxLayout:
+        """How the island dresses, how Jarvis speaks and what he does on his own."""
+        clothes = self._card("Tema da ilha", "spark", COLOURS["music"])
+        self.themes = ThemePicker(self.panel.accent)
+        self.themes.chosen.connect(lambda key: self._island({"dxs_island_theme": key}, f"Ilha no tema {THEMES[key].lower()}"))
+        clothes.layout().addWidget(self.themes)
+        clothes.layout().addStretch(1)
+
+        manner = self._card("Jeito de falar", "chat", COLOURS["chat"])
+        self.manner_buttons: Dict[str, QPushButton] = {}
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for key, name in PERSONALITIES.items():
+            button = _button(name, chip=True, checkable=True)
+            button.clicked.connect(lambda _c=False, k=key: self._manner(k))
+            self.manner_buttons[key] = button
+            row.addWidget(button)
+        row.addStretch(1)
+        manner.layout().addLayout(row)
+        self.manner_text = muted_label()
+        manner.layout().addWidget(self.manner_text)
+        manner.layout().addSpacing(6)
+        self.dictation = Toggle(self.panel.accent.name())
+        self.dictation.toggled.connect(self._dictation)
+        manner.layout().addLayout(_hbox(QLabel("Ditado em qualquer lugar"), self.dictation, stretch_at=1))
+        self.dictation_text = muted_label()
+        manner.layout().addWidget(self.dictation_text)
+        manner.layout().addStretch(1)
+
+        alone = self._card("Por conta própria", "bell", COLOURS["reminders"])
+        self.switches: Dict[str, Toggle] = {}
+        for key, text, on, off in (
+                ("dxs_notices", "Avisar calor, chuva e downloads", "Te aviso quando precisar", "Sem avisos meus"),
+                ("dxs_copy_help", "Ajudar com o que eu copio", "Copiou um texto, eu apareço", "Não apareço mais quando você copia"),
+                ("dxs_lyrics", "Letra da música na ilha", "Letra ligada, precisa do Spotify conectado", "Letra desligada")):
+            switch = Toggle(self.panel.accent.name())
+            switch.toggled.connect(lambda state, k=key, a=on, b=off: self._island({k: bool(state)}, a if state else b))
+            self.switches[key] = switch
+            alone.layout().addLayout(_hbox(QLabel(text), switch, stretch_at=1))
+        self.leave = QLineEdit()
+        self.leave.setPlaceholderText("17:15")
+        self.leave.setFixedWidth(82)
+        self.leave.setAccessibleName("Hora de sair")
+        self.leave.editingFinished.connect(self._save_leave)
+        alone.layout().addLayout(_hbox(QLabel("Hora que eu saio"), self.leave, stretch_at=1))
+        alone.layout().addStretch(1)
+
+        line = QHBoxLayout()
+        line.setSpacing(GAP)
+        self.cards = [clothes, manner, alone]
+        for card in self.cards:
+            line.addWidget(card, 1)
+        return line
 
     def reveal_widgets(self):
         return list(self.cards)
@@ -2554,10 +2673,53 @@ class SettingsPage(Page):
         self.swatches.update()
         self.city.setText(getattr(cfg, "dxs_city", "") or "")
         self.team.setText(getattr(cfg, "dxs_team", "") or "")
+        self.themes.current = getattr(cfg, "dxs_island_theme", "auto")
+        self._show_manner(getattr(cfg, "dxs_personality", "mordomo"))
+        for key, switch in self.switches.items():
+            self._set(switch, bool(getattr(cfg, key, True)))
+        self.leave.setText(getattr(cfg, "dxs_leave_time", "") or "")
+        self._set(self.dictation, bool(getattr(cfg, "dictation_enabled", True)))
+        combo = str(getattr(cfg, "dictation_hotkey", "") or "ctrl+cmd").replace("cmd", "Win").replace("ctrl", "Ctrl").replace("alt", "Alt").replace("shift", "Shift")
+        self.dictation_text.setText(f"Segura {combo.replace('+', ' + ')}, fala e solta. O texto sai onde estiver o cursor.")
         model = Path(getattr(cfg, "tts_piper_model_path", None) or "").stem
         self._check(self.voice_buttons, model if model in self.voice_buttons else VOICES[0][1])
         pace = float(getattr(cfg, "tts_piper_length_scale", 0.9) or 0.9)
         self._check(self.pace_buttons, min(self.pace_buttons, key=lambda value: abs(value - pace)))
+
+    @staticmethod
+    def _set(switch: Toggle, on: bool) -> None:
+        switch.blockSignals(True)
+        switch.setChecked(on)
+        switch.blockSignals(False)
+
+    def _island(self, values: dict, message: str) -> None:
+        self._save(values, message)
+        self.panel.invalidate_settings()
+        self.panel.hooks.call("island_changed")
+
+    def _show_manner(self, key: str) -> None:
+        self._check(self.manner_buttons, key)
+        self.manner_text.setText({"mordomo": "Educado, com um humor seco.", "zoeiro": "Fala como um amigo e solta umas piadas.",
+                                  "serio": "Direto ao ponto, sem gracinha."}.get(key, ""))
+
+    def _manner(self, key: str) -> None:
+        self._show_manner(key)
+        self._save({"dxs_personality": key}, f"Jarvis no modo {PERSONALITIES[key].lower()}")
+        self.panel.invalidate_settings()
+
+    def _dictation(self, on: bool) -> None:
+        self._save({"dictation_enabled": bool(on)}, "Ligando o ditado…" if on else "Desligando o ditado…")
+        self.panel.invalidate_settings()
+        self.panel.hooks.call("restart_jarvis")
+
+    def _save_leave(self) -> None:
+        text, cfg = self.leave.text().strip(), self.panel.settings()
+        if text == (getattr(cfg, "dxs_leave_time", "") or ""):
+            return
+        if text and parse_leave_time(text) is None:
+            self.panel.toast("Escreve assim: 17:15", AMBER)
+            return
+        self._island({"dxs_leave_time": text}, f"Aviso de chuva antes das {text}" if text else "Sem aviso de chuva na saída")
 
     @staticmethod
     def _check(buttons: dict, chosen) -> None:

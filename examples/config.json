@@ -138,5 +138,11 @@
     "https://rss.tecmundo.com.br/feed"
   ],
   "dxs_city": "",
-  "dxs_team": ""
+  "dxs_team": "",
+  "dxs_island_theme": "auto",
+  "dxs_personality": "mordomo",
+  "dxs_notices": true,
+  "dxs_leave_time": "17:15",
+  "dxs_copy_help": true,
+  "dxs_lyrics": true
 }

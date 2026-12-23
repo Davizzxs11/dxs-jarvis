@@ -240,6 +240,32 @@ class OpenAICompatibleBackend(LLMBackend):
 
         return None
 
+    def see(self, model: str, system_prompt: str, question: str, image_url: str, timeout_sec: float = 40.0) -> Optional[str]:
+        """Ask a multimodal ``model`` about one picture (a data URL). None when it did not answer.
+
+        Reasoning is switched off where the server knows the parameter, and the
+        request is repeated without it where the server rejects it.
+        """
+        payload: Dict[str, Any] = {
+            "model": model, "stream": False, "max_tokens": 700, "temperature": 0.3,
+            "messages": [{"role": "system", "content": system_prompt},
+                         {"role": "user", "content": [{"type": "text", "text": question},
+                                                      {"type": "image_url", "image_url": {"url": image_url}}]}],
+        }
+        for extra in ({"reasoning_effort": "none"}, {}):
+            try:
+                with http.post(f"{self._base_url}/chat/completions", json={**payload, **extra}, headers=self._headers(),
+                               timeout=timeout_sec) as resp:
+                    if resp.status_code == 400 and extra:
+                        continue
+                    resp.raise_for_status()
+                    content = resp.json()["choices"][0]["message"].get("content")
+                return content if isinstance(content, str) and content.strip() else None
+            except Exception as e:
+                debug_log(f"OpenAICompatibleBackend.see: request failed ({type(e).__name__})", "llm")
+                return None
+        return None
+
     def streaming(
         self,
         chat_model: str,

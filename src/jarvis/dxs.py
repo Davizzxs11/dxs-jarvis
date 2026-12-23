@@ -219,6 +219,33 @@ def announce_reply(heard: str, reply: str) -> None:
         pass
 
 
+# ── requests the island carries out ─────────────────────────────────────
+DXS_ISLAND_PREFIX = "__DXS_ISLAND__:"
+
+
+def tell_island(action: str, **data: Any) -> None:
+    """Ask the desktop for something only it can do (one stdout line, never logged)."""
+    import json
+
+    print(DXS_ISLAND_PREFIX + json.dumps({"action": action, **data}, ensure_ascii=False), flush=True)
+
+
+def save_choice(values: Dict[str, Any], path: Optional[Path] = None) -> bool:
+    """Keep a choice made by voice or text in the config, next to the other values."""
+    cfg_path = Path(path) if path is not None else get_config_path()
+    data = _load_json(cfg_path)
+    data.update(values)
+    return bool(_save_json(cfg_path, data))
+
+
+def current_personality(path: Optional[Path] = None) -> str:
+    """How Jarvis speaks right now, read at every reply so a change needs no restart."""
+    from .utils.scenes import PERSONALITIES
+
+    chosen = str(_load_json(Path(path) if path is not None else get_config_path()).get("dxs_personality") or "")
+    return chosen if chosen in PERSONALITIES else "mordomo"
+
+
 # ── work orders ─────────────────────────────────────────────────────────
 def is_private_order(text: str) -> bool:
     """True for speech or text about the company's work orders, which stays on this PC."""

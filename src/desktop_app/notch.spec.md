@@ -19,6 +19,10 @@ Qt WebEngine, because it is always on. Modes, in priority order:
   reminder again ten minutes ahead. A click elsewhere on it also dismisses it.
 - **Order**: a work order sheet (`order_sheet.py`), see "Work orders". It wins
   over everything except alerts and stays until answered or dismissed.
+- **Tip** (`Tip`, `show_tip`): something Jarvis says on his own, with an icon,
+  up to two lines and buttons. The time left runs around its close button and
+  stops under the mouse. A newer tip of the same kind replaces the older one,
+  an answer or the voice comes first, and it never shows over a full screen.
 - **Panel** (the mouse resting 110 ms, or `Ctrl+Alt+J`): rows arrive one after
   another. Big clock with date and next reminder; weather tile with a living
   sky (opens the briefing); player on a blurred copy of the cover, with a wavy
@@ -60,6 +64,56 @@ tray offers "Mostrar barra DXS" to bring it back. `notch_accent_colour`
 accepts `#rrggbb` and falls back to the DXS violet. With
 `notch_hide_in_fullscreen` it hides while the foreground window covers the
 whole monitor, except during a reminder or a live activity.
+
+### Themes (`island_themes.py`, `jarvis/utils/scenes.py`)
+
+`dxs_island_theme` is `auto`, `padrao`, `neon`, `gelo`, `lava` or `natal`.
+`auto` is the plain island, dressed for Christmas from 1 to 26 December. A theme
+brings its colours, its glass and two layers drawn from the clock: one inside
+the glass, under the content, and one on the edge. While a song plays the light
+keeps the colours of the cover. A scene may lend a theme until the next scene.
+
+### Lyrics (`jarvis/utils/lyrics.py`)
+
+With `dxs_lyrics` on and Spotify connected, the music drop stretches to the line
+being sung, lit up as it goes, on one row or two smaller ones. Without a line it
+rests with the equaliser. Lines come from LRCLIB (an open, self-hostable
+database): exact match first, then a search accepted only within 3 seconds of
+the song's length. Only title, artist and length are sent, lines stay in memory.
+
+## Beyond talking (`island_helper.py`, `jarvis/reply/quick_life.py`)
+
+`quick_life.parse_life` understands these requests in Brazilian Portuguese
+before the LLM, after work orders. What only the desktop can do travels as one
+`DXS_ISLAND_PREFIX` stdout line, kept out of the activity log.
+
+- **The screen**: the island fades for a moment and only the program window in
+  front is captured. The picture is shown with the question, and reaches the
+  hosted model only after "Pode olhar". A window of the company's system is
+  never captured: its private script marks every page title with invisible
+  characters (`PRIVATE_MARK`), and its `dxs-janelas` line lists further words.
+  With no window to check, nothing is captured. The model is the best one the
+  server lists that reads images (`VISION_PREFERENCE`).
+- **Copied text** (`dxs_copy_help`): prose copied in another program gets a tip
+  with Responder, Resumir and Traduzir. The text leaves only after the click,
+  redacted and fenced as data. Nothing is offered for links, code, tables, short
+  texts, dictation, Jarvis's own copies, private windows or during a quiet scene.
+- **Files** (`find_files.py`): by kind, day and words in the name, from the
+  user's folders and the Windows list of recent files. Names and dates only.
+  "Abre" with one match opens it, otherwise the island lists up to five.
+- **Windows**: halves, centre, maximised, minimised, or the desktop.
+- **Scenes**: `jogo`, `foco`, `dormir` and `normal`. One action failing never
+  stops the others, and the answer names only what happened. `dormir` offers to
+  turn the PC off: only after a click, in 30 seconds, with a cancel button.
+- **Notices** (`watchful.py`, `dxs_notices`): GPU at 83° or more, RAM at 93%,
+  disk at 96%, each for three checks in a row and with its own pause; rain at
+  `dxs_leave_time` on weekdays, once, in the hour before; finished downloads.
+  Programs and scripts among the downloads offer only their folder, never "Abrir".
+- **Manner** (`dxs_personality`): `mordomo`, `zoeiro` or `serio`, read at every
+  reply, changes only the persona part of the system prompt.
+
+While a work order sheet is open none of these replaces it, and an answer that
+arrives after its sheet was closed is dropped.
 
 ## DXS panel (`dxs_panel.py`, `dxs_ui.py`)
 
@@ -114,7 +168,8 @@ and close. Pages:
   and emptying the recycle bin, both behind a confirmation.
 - **Cérebro**: the active provider, key check, chat and fast model choice
   (saved to config, then Jarvis restarts) and a direct AI test.
-- **Configurações**: name, weather city, football team, accent colour (applied
+- **Configurações**: island theme with living samples, manner of speaking,
+  dictation, notices, copied text help, lyrics and leaving time; name, weather city, football team, accent colour (applied
   live to the panel and the island), fullscreen hiding, voice and pace,
   briefing, Spotify, key, updates, data folder, restart and the version.
 

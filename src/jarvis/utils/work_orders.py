@@ -40,6 +40,21 @@ def orders_enabled(data_dir: Optional[Path] = None) -> bool:
         return False
 
 
+# Invisible characters the private script adds to the title of every page of the company's system.
+PRIVATE_MARK = "\u2063\u2064\u2063"
+
+
+def private_window_words(data_dir: Optional[Path] = None) -> List[str]:
+    """Words of the ``dxs-janelas`` line of the private script: titles that must never reach a hosted model."""
+    try:
+        found = re.search(r"^// dxs-janelas:\s*(.+)$", site_script_path(data_dir).read_text(encoding="utf-8"), re.MULTILINE)
+    except (OSError, UnicodeDecodeError):
+        return []
+    from .windows_pc import normalise_name
+
+    return [word for word in (normalise_name(part) for part in found.group(1).split(",")) if word] if found else []
+
+
 def newest_download(folder: Path) -> Optional[Path]:
     """The newest copy of the script in ``folder``; browsers add " (1)" to repeated names."""
     stem = SCRIPT_NAME.partition(".")[0]

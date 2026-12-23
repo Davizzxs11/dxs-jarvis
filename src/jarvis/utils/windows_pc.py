@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import unicodedata
 import webbrowser
 from dataclasses import dataclass
@@ -42,7 +43,9 @@ APP_ALIASES = {
     "firefox": "firefox", "opera": "opera", "opera gx": "opera",
     "spotify": "spotify", "discord": "discord", "obs": "obs64",
     "steam": "steam", "whatsapp": "whatsapp", "youtube": "chrome",
-    "vlc": "vlc", "teams": "ms-teams",
+    "vlc": "vlc", "teams": "ms-teams", "excel": "excel", "word": "winword", "powerpoint": "powerpnt",
+    "bloco de notas": "notepad", "explorador": "explorer", "pasta": "explorer", "vs code": "code", "vscode": "code",
+    "visual studio": "devenv", "blender": "blender", "outlook": "outlook", "claude": "claude", "telegram": "telegram",
 }
 
 
@@ -75,6 +78,27 @@ def clamp_level(value: float) -> int:
     return max(0, min(100, int(round(value))))
 
 
+@dataclass(frozen=True)
+class FrontWindow:
+    """The program window in front: title and place in physical pixels."""
+    title: str
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+
+def spot_rect(spot: str, area: tuple) -> tuple:
+    """Where a window goes inside the work area (left, top, right, bottom)."""
+    left, top, right, bottom = area
+    middle_x, middle_y = (left + right) // 2, (top + bottom) // 2
+    if spot == "centre":
+        dx, dy = (right - left) * 15 // 100, (bottom - top) * 10 // 100
+        return left + dx, top + dy, right - dx, bottom - dy
+    return {"left": (left, top, middle_x, bottom), "right": (middle_x, top, right, bottom),
+            "top": (left, top, right, middle_y), "bottom": (left, middle_y, right, bottom)}[spot]
+
+
 class PcBackend:
     """Interface. The default implementation supports nothing."""
 
@@ -105,6 +129,23 @@ class PcBackend:
 
     def close_app(self, name: str) -> int:
         raise PcControlError("Fechar programas só funciona no Windows.")
+
+    def place_window(self, app: str, spot: str) -> bool:
+        """Move the program's window; False when it has none open."""
+        raise PcControlError("Arrumar janelas só funciona no Windows.")
+
+    def show_desktop(self) -> None:
+        raise PcControlError("Arrumar janelas só funciona no Windows.")
+
+    def front_window(self) -> Optional[FrontWindow]:
+        return None
+
+    def power_off(self, seconds: int) -> bool:
+        """Turn the PC off after ``seconds``."""
+        return False
+
+    def cancel_power_off(self) -> bool:
+        return False
 
     def open_url(self, url: str, browser: Optional[str] = None) -> bool:
         """Open a web page, in ``browser`` when it is installed."""
@@ -367,7 +408,6 @@ class WindowsPcBackend(PcBackend):
     @staticmethod
     def _chord(*keys: int) -> None:
         import ctypes
-        import time
 
         user32 = ctypes.windll.user32
         for key in keys:
@@ -422,6 +462,101 @@ class WindowsPcBackend(PcBackend):
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                 closed += 1
         return closed
+
+    # ── windows: places ──────────────────────────────────────────────
+    @staticmethod
+    def _frame(hwnd) -> tuple:
+        """The window as seen, without the invisible border Windows keeps around it."""
+        import ctypes
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 9, ctypes.byref(rect), ctypes.sizeof(rect)):
+            ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect))
+        return rect.left, rect.top, rect.right, rect.bottom
+
+    def _program_windows(self):
+        """Windows a person sees as open programs, front to back: (hwnd, title, pid)."""
+        import ctypes
+        from ctypes import wintypes
+
+        user32, found = ctypes.windll.user32, []
+        name = ctypes.create_unicode_buffer(64)
+        for hwnd, title, pid in self._top_windows():
+            hidden = wintypes.DWORD()
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(hidden), 4)
+            user32.GetClassNameW(wintypes.HWND(hwnd), name, 64)
+            if pid != os.getpid() and not hidden.value and name.value not in ("Progman", "WorkerW", "Shell_TrayWnd"):
+                found.append((hwnd, title, pid))
+        return found
+
+    def place_window(self, app: str, spot: str) -> bool:
+        import ctypes
+        from ctypes import wintypes
+
+        import psutil
+
+        stem = resolve_app_stem(app)
+        def program(pid: int) -> str:
+            try:
+                return normalise_name(psutil.Process(pid).name())
+            except psutil.Error:
+                return ""
+
+        user32, windows = ctypes.windll.user32, self._program_windows()
+        matches = ([h for h, _t, pid in windows if program(pid).startswith(stem)]
+                   or [h for h, title, _p in windows if title_matches(title, app)])
+        if not matches:
+            return False
+        target = wintypes.HWND(matches[0])
+        if spot in ("full", "hidden"):
+            user32.ShowWindow(target, 3 if spot == "full" else 6)
+            return True
+        if user32.IsIconic(target) or user32.IsZoomed(target):
+            user32.ShowWindow(target, 9)
+            time.sleep(0.25)  # its size is only right after the animation
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        info = MonitorInfo()
+        info.cbSize = ctypes.sizeof(MonitorInfo)
+        user32.MonitorFromWindow.restype = wintypes.HMONITOR
+        user32.GetMonitorInfoW(wintypes.HMONITOR(user32.MonitorFromWindow(target, 2)), ctypes.byref(info))
+        work = info.rcWork
+        left, top, right, bottom = spot_rect(spot, (work.left, work.top, work.right, work.bottom))
+        outer, seen = wintypes.RECT(), self._frame(target.value)
+        user32.GetWindowRect(target, ctypes.byref(outer))
+        borders = [border if 0 <= border <= 20 else usual  # other scales give numbers that do not compare
+                   for border, usual in zip((seen[0] - outer.left, seen[1] - outer.top, outer.right - seen[2], outer.bottom - seen[3]), (7, 0, 7, 7))]
+        left, top, right, bottom = left - borders[0], top - borders[1], right + borders[2], bottom + borders[3]
+        user32.SetWindowPos(target, None, left, top, right - left, bottom - top, 0x0044)  # no z-order change, show
+        self._focus(target.value)
+        return True
+
+    def show_desktop(self) -> None:
+        self._chord(0x5B, 0x44)  # Win+D
+
+    def front_window(self) -> Optional[FrontWindow]:
+        import ctypes
+
+        for hwnd, title, _pid in self._program_windows():
+            left, top, right, bottom = self._frame(hwnd)
+            if not ctypes.windll.user32.IsIconic(hwnd) and right - left > 220 and bottom - top > 140:
+                return FrontWindow(title, left, top, right, bottom)
+        return None
+
+    @staticmethod
+    def _shutdown(*args: str) -> bool:
+        import subprocess
+
+        return subprocess.run(["shutdown", *args], creationflags=0x08000000, check=False).returncode == 0
+
+    def power_off(self, seconds: int) -> bool:
+        return self._shutdown("/s", "/t", str(int(seconds)))
+
+    def cancel_power_off(self) -> bool:
+        return self._shutdown("/a")
 
     # ── fullscreen detection ─────────────────────────────────────────
     def foreground_is_fullscreen(self) -> bool:
