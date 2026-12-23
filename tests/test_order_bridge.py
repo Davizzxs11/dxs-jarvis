@@ -156,10 +156,20 @@ class TestStuckRequests:
         assert bridge._wait("2.2") is None and bridge.outdated and not bridge.connected
         assert bridge._wait("2.3") == {"id": job}
 
-    def test_only_a_few_pages_wait_at_once(self, timed):
-        bridge, _clock = timed
-        bridge._pollers = 2
-        assert bridge._wait("2.3") is None
+    def test_the_newest_page_takes_over_at_once(self, bridge):
+        old = []
+        waiting = threading.Thread(target=lambda: old.append(bridge._wait("2.3")))
+        waiting.start()
+        while not bridge.connected:
+            threading.Event().wait(0.01)
+        job = []
+        newer = threading.Thread(target=lambda: job.append(bridge._wait("2.3")))
+        newer.start()
+        waiting.join(3)
+        assert old == [None]  # it no longer waits, so it cannot take the request
+        sent = bridge.submit("consultar", {})
+        newer.join(3)
+        assert job == [{"id": sent}]
 
     def test_an_old_page_can_still_open_a_new_one(self, timed):
         bridge, _clock = timed

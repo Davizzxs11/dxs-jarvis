@@ -33,7 +33,6 @@ PORT = 47631
 POLL_SECONDS = 25.0
 WRITES = ("encerrar", "executar", "abrir", "lancar", "anotar")
 READ_LIMIT, WRITE_LIMIT, PICKUP_LIMIT, WAIT_LIMIT = 60.0, 120.0, 20.0, 300.0
-MOST_PAGES = 2               # pages that may wait at the same time
 OFFER_LIMIT = 1.5            # a page that was closed or reloaded never says that it is opening the tab
 MAX_BODY = 512 * 1024
 CODE_MARK = "/* ==DXS-CODIGO== */"  # splits the private script: loader above, code below
@@ -75,6 +74,7 @@ class OrderBridge(QObject):
         self._lock = threading.Condition()
         self._jobs: Dict[str, Job] = {}
         self._pollers = 0
+        self._newest = 0  # number of the page call that waits for work
         self._last_contact = self._old_contact = float("-inf")
         self.trouble = ""  # why the script could not run in the browser
         self._show = False
@@ -275,12 +275,17 @@ class OrderBridge(QObject):
                 return None
             if code and code != read_header(source, "dxs-codigo"):
                 return {"novo": True}
-            if self._pollers >= MOST_PAGES:
-                return None
+            self._newest += 1
+            mine = self._newest
+            self._lock.notify_all()
             self._pollers += 1
             self.trouble = ""
             try:
-                while not self._stopping and alive():  # a closed tab must not swallow a request
+                while not self._stopping and alive():
+                    # The script lets one page wait at a time, so a newer call means that the older one was
+                    # closed or reloaded: it must neither swallow a request nor hold a connection
+                    if mine != self._newest:
+                        return None
                     if self._show:
                         self._show = False
                         return {"mostrar": True}
