@@ -302,12 +302,13 @@ OK_TONES = ("#4be38f", "#159a55")
 BAD_TONES = ("#ff7b7b", "#d92d4a")
 FIELD_NAMES = {"condutor": "condutor", "box": "box", "tipo": "tipo de manutenção", "servico": "serviço", "motivo": "motivo",
                "causa": "causa", "destino": "destino"}
-SERVICE_FIELDS = ("servico", "motivo", "causa", "destino", "observacao")
-REQUIRED = (("equipamento", "o equipamento"), ("condutor", "o condutor"), ("box", "o box"), ("tipo", "o tipo de manutenção"))
+SERVICE_FIELDS = ("servico", "motivo", "causa", "destino")
+REQUIRED = (("equipamento", "o equipamento"), ("condutor", "o condutor"), ("box", "o box"), ("tipo", "o tipo de manutenção"),
+            ("servico", "o serviço"), ("prognostico", "o prognóstico"))
 
 
 class OrderDesk(QObject):
-    """Turns a request into steps, and asks before anything is written."""
+    """Turns a request into steps. Closing and running services ask first; the rest goes straight to the system."""
 
     opened = pyqtSignal()
     closed = pyqtSignal()
@@ -319,15 +320,14 @@ class OrderDesk(QObject):
         self.open_url, self.now = open_url, now
         self._job = ""
         self._then: Optional[Callable[[dict], None]] = None
-        self._failed: Optional[Callable[[str], None]] = None
         self._writing = False
         self._on_confirm: Optional[Callable[[dict], None]] = None
         self._on_second: Optional[Callable[[], None]] = None
         self._on_pick: Optional[Callable[[int], None]] = None
         self._busy_text = ("", "")
-        self._note_later = ""  # said together with a service: asked for once that is written
         self.active = False
         bridge.finished.connect(self._answered)
+        bridge.progress.connect(self._progress)
         bridge.connection_changed.connect(self._connection)
         sheet.confirmed.connect(lambda fields: self._on_confirm and self._on_confirm(fields))
         sheet.second.connect(lambda: self._on_second and self._on_second())
@@ -339,16 +339,15 @@ class OrderDesk(QObject):
         if self._writing:  # never leave a write halfway through
             return
         self._drop_job()
-        self._note_later = ""
         self.active = True
         if request.action == "abrir":
-            self._ask_opening(self._opening_defaults(request.fields))
+            self._new_order(self._opening_defaults(request.fields))
         elif request.action == "listar":
             self._list(request.fields.get("equipamento", ""))
         elif request.action == "servico":
             self._add_service(request)
         elif request.action == "anotar":
-            self._ask_note({"numero": request.number, "ano": request.year}, request.fields.get("prognostico", ""))
+            self._add_note({"numero": request.number, "ano": request.year}, request.fields.get("prognostico", ""))
         elif request.action in ("consultar", "encerrar", "executar"):
             self._find(request)
         else:
@@ -369,10 +368,8 @@ class OrderDesk(QObject):
         self._job, self._then = "", None
 
     # ── the bridge ───────────────────────────────────────────────────
-    def _run(self, action: str, data: dict, title: str, text: str, then: Callable[[dict], None],
-             failed: Optional[Callable[[str], None]] = None) -> None:
-        """``failed`` replaces the usual error page when something was already written before this step."""
-        self._then, self._failed, self._busy_text = then, failed, (title, text)
+    def _run(self, action: str, data: dict, title: str, text: str, then: Callable[[dict], None]) -> None:
+        self._then, self._busy_text = then, (title, text)
         self._writing = action in WRITES
         self._job = self.bridge.submit(action, data)
         self._show_waiting(self.bridge.connected)
@@ -396,6 +393,11 @@ class OrderDesk(QObject):
             self._on_second = self._open_system
             self.sheet.show_busy(title, "Esperando o sistema. Abre e entra nele.", "Abrir o sistema")
 
+    def _progress(self, job: str, text: str) -> None:
+        if text and job == self._job:
+            self._busy_text = (self._busy_text[0], text)
+            self._show_waiting(True)
+
     def _connection(self, connected: bool) -> None:
         if self._job:
             self._show_waiting(connected)
@@ -403,8 +405,8 @@ class OrderDesk(QObject):
     def _answered(self, job: str, answer: dict) -> None:
         if job != self._job:
             return
-        then, failed, wrote = self._then, self._failed, self._writing
-        self._job, self._then, self._failed, self._writing = "", None, None, False
+        then, wrote = self._then, self._writing
+        self._job, self._then, self._writing = "", None, False
         data = answer.get("dados")
         if answer.get("ok") and isinstance(data, dict):
             try:
@@ -413,11 +415,11 @@ class OrderDesk(QObject):
                 debug_log(f"order answer not understood: {type(exc).__name__}: {exc}", "desktop")
                 self._uncertain() if wrote else self._fail("O sistema respondeu de um jeito que eu não entendi.")
         elif wrote and answer.get("incerto"):
-            failed("Não consegui confirmar se gravou. Confere no sistema.") if failed else self._uncertain()
+            self._uncertain()
         else:
             text = str(answer.get("erro") or "Deu erro no sistema.")
             self._record("erro", text)
-            (failed or self._fail)(text)
+            self._fail(text)
 
     def _fail(self, text: str) -> None:
         self._on_second = self._open_system
@@ -564,7 +566,7 @@ class OrderDesk(QObject):
             orders = data["abertas"]
             name = data.get("equipamento") or f"Equipamento {code}"
             if not orders:
-                self._on_confirm = lambda _f: self._ask_opening({"equipamento": code})
+                self._on_confirm = lambda _f: self._ask_opening(self._opening_defaults({"equipamento": code}))
                 return self.sheet.show_page(name, "Nenhuma O.S. aberta", confirm="Abrir uma O.S.", close="Fechar")
             self._on_pick = lambda row: self._find(OrderRequest("consultar", orders[row]["numero"], orders[row]["ano"]))
             self.sheet.show_page(name, f"{len(orders)} O.S. aberta{'s' if len(orders) > 1 else ''}", clickable=True, close="Fechar",
@@ -575,16 +577,28 @@ class OrderDesk(QObject):
 
     # ── a new order ──────────────────────────────────────────────────
     def _opening_defaults(self, said: dict) -> dict:
-        values = dict(said)
-        if not values.get("tipo") and values.get("tipo_nome"):
-            values["tipo"] = self.bridge.known_types().get(values["tipo_nome"], "")
+        values = self._with_usual(said)
+        kind = normalise(values.get("tipo", "")) or values.get("tipo_nome", "")
+        values["tipo"] = self.bridge.known_types().get(kind, kind) or self.bridge.usual_type()
         service = values.get("servico", "")
         values["prognostico"] = (values.get("prognostico") or ("" if service.isdigit() else service)).upper()
+        values["local"] = values.get("local") or "Oficina"
         return values
 
-    def _ask_opening(self, values: dict) -> None:
-        def confirm(fields: dict) -> None:
-            missing = [name for key, name in (*REQUIRED, ("servico", "o serviço"), ("prognostico", "o prognóstico")) if not fields.get(key)]
+    def _new_order(self, values: dict) -> None:
+        """Straight to the system when nothing is missing; otherwise ask only for that."""
+        missing = [key for key, _ in (*REQUIRED, ("causa", "")) if not values.get(key)]
+        if missing:
+            self._ask_opening(values, missing)
+        else:
+            self._open(values)
+
+    def _ask_opening(self, values: dict, only: Sequence[str] = ()) -> None:
+        def confirm(typed: dict) -> None:
+            fields = {**values, **typed}
+            if not fields.get("prognostico") and not fields.get("servico", "").isdigit():
+                fields["prognostico"] = fields.get("servico", "").upper()
+            missing = [name for key, name in (*REQUIRED, ("causa", "a causa do serviço")) if not fields.get(key)]
             if missing:
                 return self.sheet.show_error("Falta preencher " + ", ".join(missing) + ".")
             if not re.fullmatch(r"\d{1,8}", fields["equipamento"]):
@@ -598,90 +612,65 @@ class OrderDesk(QObject):
             if place not in ("Oficina", "Campo"):
                 return self.sheet.show_error("O local é Oficina ou Campo.")
             fields["local"] = place
-            fields["tipo"] = self.bridge.known_types().get(normalise(fields["tipo"]), fields["tipo"])
-            fields.update({key: values[key] for key in ("motivo", "causa", "destino") if values.get(key)})
-            self._rehearse(fields)
+            self._open(self._opening_defaults(fields))
 
         self._on_confirm = confirm
-        get = lambda key: str(values.get(key) or "")  # noqa: E731
-        self.sheet.show_page("Nova O.S.", "Pode ser código ou nome, eu confiro antes de abrir", icon="plus", confirm="Conferir", fields=(
-            ("equipamento", "Equipamento (código)", get("equipamento"), "Só números"),
-            ("condutor", "Condutor", get("condutor"), "Matrícula ou nome"),
-            ("box", "Box inicial", get("box"), "Código ou nome"),
-            ("tipo", "Tipo de manutenção", get("tipo"), "Código ou nome"),
-            ("local", "Local", get("local") or "Oficina", "Oficina ou Campo"),
-            ("km", "Km/Horas", get("km"), "Vazio: o do sistema, ou 0"),
-            ("data", "Data de abertura", get("data"), "Vazio usa agora"),
-            ("servico", "Serviço solicitado", get("servico"), "Código ou nome"),
-            ("prognostico*", "Prognóstico (vai em Observações)", get("prognostico"), "Ex.: verificar vazamento")))
+        self._on_second = lambda: self._ask_opening({**values, **{key: edit.text().strip() for key, edit in self.sheet.fields.items()}})
+        every = (
+            ("equipamento", "Equipamento (código)", "Só números"), ("condutor", "Condutor", "Matrícula ou nome"),
+            ("box", "Box inicial", "Código ou nome"), ("tipo", "Tipo de manutenção", "Código ou nome"),
+            ("local", "Local", "Oficina ou Campo"), ("km", "Km/Horas", "Vazio: o do sistema, ou 0"),
+            ("data", "Data de abertura", "Vazio usa agora"), ("servico", "Serviço solicitado", "Código ou nome"),
+            ("motivo", "Motivo do serviço", "Código ou nome"), ("causa", "Causa do serviço", "Código ou nome"),
+            ("prognostico*", "Prognóstico (vai em Observações)", "Vazio usa o serviço"))
+        shown = [(key, label, str(values.get(key.rstrip("*")) or ""), hint) for key, label, hint in every
+                 if not only or key.rstrip("*") in only]
+        said = [values.get("equipamento", ""), values.get("servico", "")]
+        self.sheet.show_page("Nova O.S.", ", ".join(text for text in said if text) if only and any(said) else "Pode ser código ou nome", icon="plus",
+                             confirm="Abrir O.S.", second="Ver tudo" if only else "", fields=shown)
 
-    def _rehearse(self, fields: dict) -> None:
+    def _open(self, fields: dict) -> None:
         def then(data: dict) -> None:
-            if self._choose(data, fields, self._rehearse, lambda: self._ask_opening(fields)):
+            if not data.get("numero") and self._choose(data, fields, self._open, lambda: self._ask_opening(fields)):
                 return
-            seen = data["nova"]
-            fields.update({key: str(code) for key, code in (seen.get("codigos") or {}).items()})
-            self._on_confirm = lambda _f: self._open(fields, seen)
-            self._on_second = lambda: self._ask_opening(fields)
-            self.sheet.show_page("Abrir essa O.S.?", "Ainda não gravei nada", icon="plus", confirm="Abrir O.S.", second="Corrigir",
-                                 facts=[*self._opening_facts(fields, seen), ("Prognóstico", fields.get("prognostico", ""))],
-                                 note=" ".join(note for note in (
-                                     str(seen.get("aviso") or ""),
-                                     "O sistema não puxou o km desse equipamento, então vai com 0." if seen.get("km_zerado") else "",
-                                     f"Depois eu lanço o serviço “{fields['servico']}”." if fields.get("servico") else "") if note))
-
-        self._run("ensaiar", fields, "Nova O.S.", "Conferindo os códigos no sistema…", then)
-
-    @staticmethod
-    def _opening_facts(fields: dict, seen: dict) -> List[Tuple[str, str]]:
-        pairs = [("Equipamento", f"{fields['equipamento']} {seen['equipamento']}"), ("Condutor", f"{fields['condutor']} {seen['condutor']}"),
-                 ("Box inicial", f"{fields['box']} {seen['box']}"), ("Tipo", f"{fields['tipo']} {seen['tipo']}"),
-                 ("Km/Horas", seen.get("km")), ("Local", seen.get("local")), ("Abertura", seen.get("data"))]
-        return [(label, str(value)) for label, value in pairs if value]
-
-    def _open(self, fields: dict, seen: dict) -> None:
-        def then(data: dict) -> None:
             if not data.get("gravou") or not data.get("numero"):
                 return self._uncertain()
-            number, year, warning = str(data["numero"]), str(data["ano"]), str(data.get("aviso") or "")
-            self._record("abrir", f"{year}/{number}")
-            order, title = {"numero": number, "ano": year}, f"O.S. {number}/{year} aberta"
-            service = {key: fields.get(key, "") for key in SERVICE_FIELDS}
+            self._record("abrir", f"{data['ano']}/{data['numero']}")
+            order = {"numero": str(data["numero"]), "ano": str(data["ano"])}
+            title = f"O.S. {order['numero']}/{order['ano']} aberta"
+            if data.get("escolher"):  # the service fits several names: only it is left
+                service = {key: fields.get(key, "") for key in SERVICE_FIELDS}
+                self._choose(data, service, lambda chosen: self._launch(order, chosen), lambda: self._ask_service(order, service))
+                return
+            missing = [str(text) for text in data.get("faltou") or []]
+            no_meter = "O sistema não puxou o km desse equipamento, foi com 0." if (data.get("nova") or {}).get("km_zerado") else ""
+            self._on_confirm = lambda _f: self._ask_service(order, {key: fields.get(key, "") for key in SERVICE_FIELDS})
+            self.sheet.show_page(title, "Mas faltou uma parte" if missing else "Já está aberta aí pra você ver",
+                                 icon="refresh" if missing else "check", tones=TONES if missing else OK_TONES,
+                                 facts=self._opening_facts(fields, data), note=" ".join(text for text in (*missing, no_meter, str(data.get("aviso") or "")) if text),
+                                 confirm="Lançar serviço" if missing else "", close="Fechar")
 
-            def go_on(note: str) -> None:  # the order exists now, so its service can be checked and confirmed
-                self._rehearse_service(order, service, title, note)
+        self._run("abrir", {key: value for key, value in fields.items() if key != "tipo_nome"}, "Nova O.S.", "Abrindo no sistema…", then)
 
-            def noted(answer: dict) -> None:
-                if answer.get("gravou"):
-                    return go_on(warning)
-                not_noted("Não consegui confirmar se gravou. Confere no sistema.")
-
-            def not_noted(text: str) -> None:
-                go_on(f"O prognóstico não entrou em Observações: {text} {warning}".strip())
-
-            self._run("anotar", {**order, "texto": fields["prognostico"]}, title, "Escrevendo o prognóstico…", noted, not_noted)
-
-        expected = {**{key: seen[key] for key, _ in REQUIRED}, "km_zerado": bool(seen.get("km_zerado"))}
-        sent = {key: value for key, value in fields.items() if key not in (*SERVICE_FIELDS, "prognostico")}
-        self._run("abrir", {**sent, "esperado": expected}, "Nova O.S.", "Abrindo no sistema…", then)
+    @staticmethod
+    def _opening_facts(fields: dict, data: dict) -> List[Tuple[str, str]]:
+        seen, names = data.get("nova") or {}, data.get("nomes") or {}
+        pairs = [("Equipamento", f"{fields['equipamento']} {seen.get('equipamento', '')}"), ("Condutor", seen.get("condutor")),
+                 ("Box inicial", seen.get("box")), ("Tipo", seen.get("tipo")), ("Km/Horas", seen.get("km")),
+                 ("Serviço", names.get("servico")), ("Motivo e causa", ", ".join(n for n in (names.get("motivo"), names.get("causa")) if n)),
+                 ("Prognóstico", fields.get("prognostico"))]
+        return [(label, str(value).strip()) for label, value in pairs if value]
 
     # ── the notes of an order ────────────────────────────────────────
-    def _ask_note(self, order: dict, note: str) -> None:
-        def confirm(fields: dict) -> None:
-            if not fields["prognostico"]:
-                return self.sheet.show_error("Falta escrever o prognóstico.")
-            self._run("anotar", {**order, "texto": fields["prognostico"]}, f"O.S. {order['numero']}", "Escrevendo o prognóstico…", then)
-
+    def _add_note(self, order: dict, note: str) -> None:
         def then(data: dict) -> None:
             if not data.get("gravou"):
                 return self._uncertain()
             self._record("prognóstico", f"{order.get('ano', '')}/{order['numero']}")
-            self.sheet.show_page("Prognóstico gravado", f"O.S. {order['numero']}, conferi no sistema", icon="check", tones=OK_TONES,
+            self.sheet.show_page("Prognóstico gravado", f"O.S. {order['numero']}", icon="check", tones=OK_TONES,
                                  facts=[("Observações", str(data.get("observacao") or ""))], close="Fechar")
 
-        self._on_confirm = confirm
-        self.sheet.show_page(f"Prognóstico da O.S. {order['numero']}", "O que já estiver escrito em Observações continua", icon="plus", confirm="Gravar",
-                             fields=(("prognostico*", "Vai em Observações", note.upper(), "Ex.: verificar vazamento"),))
+        self._run("anotar", {**order, "texto": note.upper()}, f"O.S. {order['numero']}", "Procurando no sistema…", then)
 
     # ── a requested service ──────────────────────────────────────────
     def _with_usual(self, fields: dict) -> dict:
@@ -696,74 +685,36 @@ class OrderDesk(QObject):
 
     def _add_service(self, request: OrderRequest) -> None:
         order = {"numero": request.number, "ano": request.year}
-        if request.fields.get("servico"):
-            self._rehearse_service(order, {key: request.fields.get(key, "") for key in SERVICE_FIELDS})
-            self._note_later = request.fields.get("prognostico", "").upper()
+        fields = self._with_usual({**request.fields, "prognostico": request.fields.get("prognostico", "").upper()})
+        if fields.get("servico") and fields.get("causa"):
+            self._launch(order, fields)
         else:
-            self._ask_service(order, request.fields)
+            self._ask_service(order, fields)
 
     def _ask_service(self, order: dict, values: dict) -> None:
-        def confirm(fields: dict) -> None:
-            missing = [name for key, name in (("servico", "o serviço"), ("motivo", "o motivo"), ("causa", "a causa")) if not fields[key]]
+        def confirm(typed: dict) -> None:
+            missing = [name for key, name in (("servico", "o serviço"), ("motivo", "o motivo"), ("causa", "a causa")) if not typed[key]]
             if missing:
                 return self.sheet.show_error("Falta preencher " + ", ".join(missing) + ".")
-            self._rehearse_service(order, fields)
+            self._launch(order, {**values, **typed})
 
         self._on_confirm = confirm
         values = self._with_usual(values)
         get = lambda key: str(values.get(key) or "")  # noqa: E731
-        self.sheet.show_page("Lançar serviço", f"O.S. {order['numero']}, pode ser código ou nome", icon="plus", confirm="Conferir", fields=(
+        self.sheet.show_page("Lançar serviço", f"O.S. {order['numero']}, pode ser código ou nome", icon="plus", confirm="Lançar serviço", fields=(
             ("servico*", "Serviço solicitado", get("servico"), "Ex.: trocar óleo motor"),
-            ("motivo", "Motivo", get("motivo"), "Código ou nome"), ("causa", "Causa", get("causa"), "Código ou nome"),
-            ("destino", "Destino da manutenção", get("destino"), "Código ou nome"), ("observacao", "Observação", get("observacao"), "")))
+            ("motivo", "Motivo", get("motivo"), "Código ou nome"), ("causa", "Causa", get("causa"), "Código ou nome")))
 
-    def _rehearse_service(self, order: dict, fields: dict, title: str = "", warning: str = "") -> None:
-        """``title`` replaces the question when this follows the opening of the order."""
-        fields = self._with_usual(fields)
-        if not fields.get("causa"):
-            return self._ask_service(order, fields)
-
+    def _launch(self, order: dict, fields: dict) -> None:
         def then(data: dict) -> None:
-            if self._choose(data, fields, lambda f: self._rehearse_service(order, f, title, warning), lambda: self._ask_service(order, fields)):
+            if self._choose(data, fields, lambda chosen: self._launch(order, chosen), lambda: self._ask_service(order, fields)):
                 return
-            names = data["nomes"]
-            checked = {**order, **(data.get("os") or {})}
-            coded = {**fields, **{key: str(code) for key, code in data["codigos"].items()}}
-            self._on_confirm = lambda _f: self._send_service(checked, coded, names)
-            self._on_second = lambda: self._ask_service(order, coded)
-            self.sheet.show_page(title or f"Lançar na O.S. {order['numero']}?", "Falta lançar o serviço" if title else "Ainda não gravei nada",
-                                 icon="check" if title else "plus", tones=OK_TONES if title else TONES, confirm="Lançar serviço", second="Corrigir",
-                                 facts=self._service_facts(checked, coded, names),
-                                 note="Esse serviço já está nessa O.S. Se confirmar, vai ficar repetido." if data.get("repetido") else warning)
-
-        self._run("ensaiar_servico", {**fields, "numero": order["numero"], "ano": order.get("ano", "")}, f"O.S. {order['numero']}",
-                  "Conferindo o serviço…", then, self._half_done(title) if title else None)
-
-    def _half_done(self, title: str) -> Callable[[str], None]:
-        """The error page when the order was opened and only its service is missing."""
-        def show(text: str) -> None:
-            self._on_second = self._open_system
-            self.sheet.show_page(title, "Mas o serviço não foi lançado", icon="refresh", tones=TONES, note=text, second="Abrir o sistema", close="Fechar")
-
-        return show
-
-    @staticmethod
-    def _service_facts(order: dict, fields: dict, names: dict) -> List[Tuple[str, str]]:
-        pairs = (("Serviço", names.get("servico")), ("Equipamento", order.get("equipamento")), ("Motivo", names.get("motivo")),
-                 ("Causa", names.get("causa")), ("Destino", names.get("destino")), ("Observação", fields.get("observacao")))
-        return [(label, str(value)) for label, value in pairs if value and value != "-"]
-
-    def _send_service(self, order: dict, fields: dict, names: dict) -> None:
-        def then(data: dict) -> None:
             if not data.get("gravou"):
                 return self._uncertain()
             self._record("lancar serviço", f"{order.get('ano', '')}/{order['numero']}")
             self._on_second = lambda: self._ask_service(order, {})
-            if self._note_later:
-                note, self._note_later = self._note_later, ""
-                return self._ask_note(order, note)
             self.sheet.show_page("Serviço lançado", f"O.S. {order['numero']}, conferi no sistema", icon="check", tones=OK_TONES,
-                                 lines=self._service_lines(data.get("servicos") or []), second="Lançar outro", close="Fechar")
+                                 lines=self._service_lines(data.get("servicos") or []), note=str(data.get("faltou") or ""),
+                                 second="Lançar outro", close="Fechar")
 
-        self._run("lancar", {**fields, "numero": order["numero"], "ano": order.get("ano", ""), "esperado": names}, f"O.S. {order['numero']}",
-                  "Lançando o serviço…", then)
+        self._run("lancar", {**fields, "numero": order["numero"], "ano": order.get("ano", "")}, f"O.S. {order['numero']}", "Procurando no sistema…", then)

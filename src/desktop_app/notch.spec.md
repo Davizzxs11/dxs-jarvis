@@ -128,8 +128,8 @@ Optional link to the web system where the user opens and closes work orders.
 It exists only while a private userscript (`sistema-os.user.js`) is in the
 data folder. That file holds the address and the fields of the company's
 system, so it never enters this repository; the code here only knows the
-generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
-`ensaiar_servico`, `lancar`, `anotar`, `encerrar`, `executar`).
+generic actions (`consultar`, `listar`, `abrir`, `lancar`, `anotar`,
+`encerrar`, `executar`).
 
 - **Private**: requests are recognised with plain rules on this PC. Speech that
   mentions a work order is handled before the intent judge and dropped from the
@@ -150,26 +150,32 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
   a closed page gets none, and a page with an older script only makes the sheet
   ask for the update. "Abrir o sistema" goes through a signed-in page when there
   is one, because the bare address signs the user out.
-- **Confirmation**: every request reads first. The sheet shows what was found
-  and what will change, and only its button sends a write. Opening an order
-  first rehearses the form without saving, and the write stops if the system
-  shows different names. Services are only marked in closed orders.
+- **Straight to the system**: a new order, a service and a note are written
+  without a confirmation, because the user looks at the order right after.
+  When something is missing the sheet asks only for that, with "Ver tudo" for
+  the whole form. Closing an order and marking services as done show what was
+  found and wait for one click. Services are only marked in closed orders.
+- **One pass**: `abrir` fills the form, saves, writes the note and adds the
+  service inside the same order, in one tab, telling the sheet what it is doing
+  (`andamento`). That tab then stays in front, showing the order. Something that
+  did not get in is told together with the number of the order, never as
+  "nothing was written", and is added to that order, never to a second one.
+- **Hidden tab**: the grid does not see field changes without the focus, so the
+  script writes the row itself and checks it before saving.
 - **Meter**: the system fills the km or hours of the equipment. When it has
-  none, the order goes with 0 and the sheet says so. If it had one in the
-  rehearsal and not in the write, nothing is saved.
+  none, the order goes with 0 and the sheet says so.
 - **Notes**: every new order gets its "prognóstico" in Observações, in capitals:
-  what was said, or the service when nothing was. It is written right after the
-  opening, then the service is confirmed; a step that fails says that the order
-  itself was opened. A note on an existing order (`anotar`) is added below what
-  is already written there, never over it.
+  what was said, or the service when nothing was. A note on an existing order
+  (`anotar`) is added below what is already written there, never over it.
 - **Notices**: the notice that the equipment has scheduled maintenance only
   informs, so the script accepts it and the sheet shows it after the opening.
   Any other message of the system stops the request.
 - **Names**: driver, box, type, service, reason, cause and destination can be
   said by code or by name. Names are looked up in the system's own lists; with
-  several matches the sheet lists them and nothing is chosen for the user.
-- **Services**: one can be said together with a new order (it is checked and
-  confirmed once the order exists) or added to an open order later. Reason and
+  several matches the sheet lists them and nothing is chosen for the user. A
+  name found once is remembered in the browser, since that search is slow.
+- **Services**: every new order has one, and more can be added later. The type
+  of the order comes from `dxs-abertura` when it was not said. Reason and
   cause are always sent: when not said, the usual pair comes from the private
   script (`dxs-servico`), or the cause that the service itself names
   (`dxs-causas`). Another reason without a cause opens the form instead

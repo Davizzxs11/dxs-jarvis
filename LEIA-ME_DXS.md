@@ -68,7 +68,7 @@ Com o seu arquivo particular `sistema-os.user.js` instalado, o Jarvis trabalha n
 - "encerra a O.S. 12345 às 15:30"
 - "executa os serviços pendentes da O.S. 12345"
 
-Condutor, box, tipo e serviço podem ser pelo código ou pelo nome. Sem falar motivo e causa, o serviço vai com os mais comuns, que ficam no seu arquivo particular. O prognóstico vai em Observações; sem falar, ele usa o próprio serviço. A ilha mostra o que ele achou e **só grava depois do seu clique**. Esses pedidos são entendidos no seu PC e não passam pela IA da nuvem.
+Condutor, box, tipo e serviço podem ser pelo código ou pelo nome. Sem falar motivo e causa, o serviço vai com os mais comuns, que ficam no seu arquivo particular. O prognóstico vai em Observações; sem falar, ele usa o próprio serviço. **Abrir, lançar serviço e anotar vão direto**, e a O.S. nova fica aberta na sua frente. Se faltar alguma coisa, a ilha pergunta só o que falta. Encerrar e executar serviços ainda pedem um clique. Esses pedidos são entendidos no seu PC e não passam pela IA da nuvem.
 
 **Para instalar:** baixe o arquivo, abra o painel, vá em Configurações e clique em **Sistema de O.S.** O navegador abre a tela do Tampermonkey: confirme a instalação. Esse arquivo tem dados da empresa: não publique nem mande para ninguém.
 

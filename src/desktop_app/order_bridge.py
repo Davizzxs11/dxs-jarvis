@@ -61,6 +61,7 @@ class OrderBridge(QObject):
     """The queue, the little server and the state of the connection."""
 
     finished = pyqtSignal(str, dict)     # job id, answer
+    progress = pyqtSignal(str, str)      # job id, what it is doing now
     connection_changed = pyqtSignal(bool)
 
     def __init__(self, data_dir: Path, port: int = PORT, parent=None, clock: Callable[[], float] = time.monotonic):
@@ -132,6 +133,10 @@ class OrderBridge(QObject):
     def known_types(self) -> Dict[str, str]:
         """Codes the script gives for words such as "corretiva"."""
         return self._pairs("dxs-tipos")
+
+    def usual_type(self) -> str:
+        """The type of a new order when none was said."""
+        return self._pairs("dxs-abertura").get("tipo", "")
 
     def usual_service(self) -> Dict[str, str]:
         """The reason and cause used when none was said."""
@@ -331,6 +336,9 @@ class OrderBridge(QObject):
                     answer = bridge._wait(str(body.get("versao") or ""), self._alive)
                 elif path == "pegar":
                     answer = bridge._take(str(body.get("id") or ""), str(body.get("aba") or ""))
+                elif path == "andamento":
+                    bridge.progress.emit(str(body.get("id") or ""), str(body.get("texto") or "")[:80])
+                    answer = {}
                 elif path == "resposta":
                     answer = bridge._answer(str(body.get("id") or ""), body.get("r"))
                 else:

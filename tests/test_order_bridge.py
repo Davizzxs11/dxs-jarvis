@@ -20,6 +20,7 @@ SCRIPT = """// ==UserScript==
 // dxs-home: https://sistema.exemplo/lista
 // dxs-versao: 2.3
 // dxs-tipos: corretiva=7, preventiva=8
+// dxs-abertura: tipo=7
 // dxs-servico: motivo=corretiva, causa=desgaste
 // dxs-causas: vazamento, quebra
 const BASE = '__BASE__';
@@ -74,6 +75,7 @@ class TestServer:
     def test_reads_the_habits_of_the_script(self, bridge):
         assert bridge.known_types() == {"corretiva": "7", "preventiva": "8"}
         assert bridge.usual_service() == {"motivo": "corretiva", "causa": "desgaste"}
+        assert bridge.usual_type() == "7"
         assert bridge.known_causes() == ["vazamento", "quebra"]
         assert bridge.home_url == "https://sistema.exemplo/lista"
 
@@ -235,6 +237,7 @@ class FakeBridge:
 
         class Bridge(QObject):
             finished = pyqtSignal(str, dict)
+            progress = pyqtSignal(str, str)
             connection_changed = pyqtSignal(bool)
             connected, installed, outdated = True, True, False
             home_url, install_url = "https://sistema.exemplo/lista", "http://127.0.0.1:1/chave/sistema-os.user.js"
@@ -256,6 +259,9 @@ class FakeBridge:
 
             def known_types(self):
                 return {"corretiva": "7"}
+
+            def usual_type(self):
+                return "7"
 
             def usual_service(self):
                 return {"motivo": "corretiva", "causa": "desgaste"}
@@ -344,114 +350,88 @@ class TestDesk:
         desk.sheet.confirm_button.click()
         assert desk.bridge.sent[-1] == ("executar", {"numero": "12345", "ano": "2026"})
 
-    def test_opening_rehearses_then_expects_the_same_names(self, desk):
-        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000", "tipo_nome": "corretiva", "servico": "trocar oleo"}))
-        assert desk.sheet.fields["tipo"].text() == "7"
-        desk.sheet.confirm_button.click()
-        assert actions(desk) == [] and "condutor" in desk.sheet._error.text()
-        desk.sheet.fields["condutor"].setText("10000")
-        desk.sheet.fields["box"].setText("5")
-        desk.sheet.confirm_button.click()
-        assert actions(desk) == ["ensaiar"]
-        names = {"equipamento": "CAMINHAO", "condutor": "Fulano", "box": "Borracharia", "tipo": "Corretiva"}
-        desk.bridge.answer(nova={**names, "km": "150.200", "local": "Oficina", "data": "23/12/2026 14:05:09", "aviso": ""})
-        assert actions(desk) == ["ensaiar"]
-        desk.sheet.confirm_button.click()
-        assert desk.bridge.sent[1][0] == "abrir" and desk.bridge.sent[1][1]["esperado"] == {**names, "km_zerado": False}
-        desk.bridge.answer(gravou=True, numero="12399", ano="2026", nova=names)
-        assert desk.sheet.header.title == "O.S. 12399/2026 aberta"
-
-    def test_equipment_without_a_meter_goes_with_zero_and_says_so(self, desk):
-        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000", "condutor": "1", "box": "5", "tipo": "7", "servico": "trocar oleo"}))
-        desk.sheet.confirm_button.click()
-        names = {"equipamento": "GRADE", "condutor": "Fulano", "box": "Borracharia", "tipo": "Corretiva"}
-        desk.bridge.answer(nova={**names, "codigos": {}, "km": "0", "km_zerado": True})
-        assert any("km" in label.text() and "0" in label.text() for label in desk.sheet.findChildren(QLabel))
-        desk.sheet.confirm_button.click()
-        assert desk.bridge.sent[1][1]["esperado"]["km_zerado"] is True
-
-    def test_a_usual_type_can_be_written_by_name(self, desk):
-        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000", "condutor": "1", "box": "5", "servico": "trocar oleo"}))
-        desk.sheet.fields["tipo"].setText("Corretiva")
-        desk.sheet.confirm_button.click()
-        assert desk.bridge.sent[0][1]["tipo"] == "7"
-
-    def opened(self, desk, **said):
-        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000", "condutor": "1", "box": "5", "tipo": "7", "servico": "trocar oleo", **said}))
-        desk.sheet.confirm_button.click()
-        names = {"equipamento": "CAMINHAO", "condutor": "Fulano", "box": "Borracharia", "tipo": "Corretiva"}
-        desk.bridge.answer(nova={**names, "codigos": {}})
-        desk.sheet.confirm_button.click()
-        desk.bridge.answer(gravou=True, numero="12399", ano="2026", nova=names, aviso="Existe programação: PREVENTIVA")
+    SAID = {"equipamento": "6000", "condutor": "10000", "box": "5", "servico": "trocar oleo"}
+    SEEN = {"equipamento": "CAMINHAO", "condutor": "Fulano", "box": "Borracharia", "tipo": "Corretiva", "km": "150.200"}
 
     def shown(self, desk):
         return " ".join(label.text() for label in desk.sheet.findChildren(QLabel))
 
-    def test_the_note_is_written_before_the_service(self, desk):
-        self.opened(desk, prognostico="óleo queimado")
-        assert desk.bridge.sent[2] == ("anotar", {"numero": "12399", "ano": "2026", "texto": "ÓLEO QUEIMADO"})
-        desk.bridge.answer(gravou=True, observacao="ÓLEO QUEIMADO")
-        assert actions(desk) == ["ensaiar", "abrir", "anotar", "ensaiar_servico"]
-        desk.bridge.answer(os=ORDER, codigos={"servico": "46"}, nomes={"servico": "46 - TROCAR OLEO"}, repetido=False)
-        assert "PREVENTIVA" in self.shown(desk)  # the warning of the system is not lost
+    def test_a_complete_request_goes_straight_to_the_system(self, desk):
+        desk.handle(OrderRequest("abrir", fields=self.SAID))
+        action, sent = desk.bridge.sent[0]
+        assert action == "abrir" and sent == {**self.SAID, "tipo": "7", "motivo": "corretiva", "causa": "desgaste",
+                                              "local": "Oficina", "prognostico": "TROCAR OLEO"}
+        desk.bridge.answer(gravou=True, numero="12399", ano="2026", nova=self.SEEN, faltou=[], aviso="Existe programação: PREVENTIVA")
+        assert actions(desk) == ["abrir"] and desk.sheet.header.title == "O.S. 12399/2026 aberta" and desk.sheet.confirm_button is None
+        assert "PREVENTIVA" in self.shown(desk)
 
-    def test_the_service_is_the_note_when_none_was_said(self, desk):
-        self.opened(desk)
-        assert desk.bridge.sent[2][1]["texto"] == "TROCAR OLEO"
+    def test_only_what_is_missing_is_asked(self, desk):
+        desk.handle(OrderRequest("abrir", fields={**self.SAID, "condutor": "", "tipo_nome": "preventiva", "motivo": "corretiva"}))
+        assert actions(desk) == [] and list(desk.sheet.fields) == ["condutor"]
+        desk.sheet.confirm_button.click()
+        assert "o condutor" in desk.sheet._error.text()
+        desk.sheet.fields["condutor"].setText("silva")
+        desk.sheet.confirm_button.click()
+        assert actions(desk) == ["abrir"] and desk.bridge.sent[0][1]["condutor"] == "silva"
 
-    def test_a_note_that_failed_does_not_hide_the_new_order(self, desk):
-        self.opened(desk)
-        desk.bridge.fail("Sem permissão.")
-        assert actions(desk)[-1] == "ensaiar_servico"
-        desk.bridge.answer(os=ORDER, codigos={"servico": "46"}, nomes={"servico": "46 - TROCAR OLEO"}, repetido=False)
+    def test_seeing_everything_keeps_what_was_typed(self, desk):
+        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000"}))
+        desk.sheet.fields["servico"].setText("trocar pneu")
+        desk.sheet.second_button.click()
+        assert desk.sheet.fields["servico"].text() == "trocar pneu" and "data" in desk.sheet.fields
+
+    def test_another_reason_asks_for_its_cause(self, desk):
+        desk.handle(OrderRequest("abrir", fields={**self.SAID, "motivo": "preventiva"}))
+        assert actions(desk) == [] and list(desk.sheet.fields) == ["causa"]
+
+    def test_a_usual_type_can_be_written_by_name(self, desk):
+        desk.handle(OrderRequest("abrir", fields={**self.SAID, "tipo": "Corretiva"}))
+        assert desk.bridge.sent[0][1]["tipo"] == "7"
+
+    def test_the_note_is_what_was_said(self, desk):
+        desk.handle(OrderRequest("abrir", fields={**self.SAID, "prognostico": "óleo queimado"}))
+        assert desk.bridge.sent[0][1]["prognostico"] == "ÓLEO QUEIMADO"
+
+    def test_equipment_without_a_meter_says_that_it_went_with_zero(self, desk):
+        desk.handle(OrderRequest("abrir", fields=self.SAID))
+        desk.bridge.answer(gravou=True, numero="12399", ano="2026", nova={**self.SEEN, "km": "0", "km_zerado": True}, faltou=[])
+        assert "com 0" in self.shown(desk)
+
+    def test_what_is_left_undone_is_told_with_the_new_order(self, desk):
+        desk.handle(OrderRequest("abrir", fields=self.SAID))
+        desk.bridge.answer(gravou=True, numero="12399", ano="2026", nova=self.SEEN, faltou=["O serviço não entrou: Sem permissão."])
         assert "12399" in desk.sheet.header.title and "Sem permissão." in self.shown(desk)
-
-    def test_a_service_that_failed_does_not_say_that_nothing_was_written(self, desk):
-        self.opened(desk)
-        desk.bridge.answer(gravou=True, observacao="TROCAR OLEO")
-        desk.bridge.fail("Não existe.")
-        assert "12399/2026 aberta" in desk.sheet.header.title and "Nada" not in desk.sheet.header.text
-
-    def test_service_and_note_are_needed(self, desk):
-        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000", "condutor": "1", "box": "5", "tipo": "7"}))
         desk.sheet.confirm_button.click()
-        assert actions(desk) == [] and "o serviço, o prognóstico" in desk.sheet._error.text()
+        desk.sheet.confirm_button.click()
+        assert desk.bridge.sent[1][0] == "lancar" and desk.bridge.sent[1][1]["numero"] == "12399"
 
-    def test_a_note_on_an_open_order_waits_for_the_click(self, desk):
+    def test_the_sheet_follows_the_work(self, desk):
+        desk.handle(OrderRequest("abrir", fields=self.SAID))
+        desk.bridge.progress.emit("1", "Salvando a O.S.…")
+        assert desk.sheet.header.busy and desk.sheet.header.text == "Salvando a O.S.…"
+        desk.bridge.progress.emit("99", "De outro pedido")
+        assert desk.sheet.header.text == "Salvando a O.S.…"
+
+    def test_a_note_on_an_open_order(self, desk):
         desk.handle(OrderRequest("anotar", "12345", fields={"prognostico": "Motor falhando"}))
-        assert actions(desk) == []
-        desk.sheet.confirm_button.click()
-        assert desk.bridge.sent[0][0] == "anotar" and desk.bridge.sent[0][1]["texto"] == "MOTOR FALHANDO"
+        assert desk.bridge.sent[0] == ("anotar", {"numero": "12345", "ano": "", "texto": "MOTOR FALHANDO"})
         desk.bridge.answer(gravou=True, observacao="MOTOR FALHANDO")
         assert desk.sheet.header.title == "Prognóstico gravado"
 
     def test_a_name_with_several_matches_is_never_guessed(self, desk):
-        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000", "condutor": "silva", "box": "5", "tipo": "7", "servico": "trocar oleo"}))
-        desk.sheet.confirm_button.click()
+        desk.handle(OrderRequest("abrir", fields={**self.SAID, "condutor": "silva"}))
         desk.bridge.answer(escolher={"campo": "condutor", "total": 2, "opcoes": [{"codigo": "11", "nome": "A Silva"}, {"codigo": "12", "nome": "B Silva"}]})
-        assert actions(desk) == ["ensaiar"] and desk.sheet.confirm_button is None
+        assert actions(desk) == ["abrir"] and desk.sheet.confirm_button is None
         desk.sheet.picked.emit(1)
-        assert desk.bridge.sent[1][0] == "ensaiar" and desk.bridge.sent[1][1]["condutor"] == "12"
+        assert desk.bridge.sent[1][0] == "abrir" and desk.bridge.sent[1][1]["condutor"] == "12"
 
-    def test_the_service_said_at_the_opening_is_confirmed_after_it(self, desk):
-        desk.handle(OrderRequest("abrir", fields={"equipamento": "6000", "condutor": "1", "box": "5", "tipo": "7", "servico": "trocar oleo", "motivo": "9", "causa": "7"}))
-        desk.sheet.confirm_button.click()
-        names = {"equipamento": "CAMINHAO", "condutor": "Fulano", "box": "Borracharia", "tipo": "Corretiva"}
-        desk.bridge.answer(nova={**names, "codigos": {}})
-        desk.sheet.confirm_button.click()
-        assert "servico" not in desk.bridge.sent[1][1]
-        desk.bridge.answer(gravou=True, numero="12399", ano="2026", nova=names)
-        desk.bridge.answer(gravou=True, observacao="TROCAR OLEO")
-        assert actions(desk) == ["ensaiar", "abrir", "anotar", "ensaiar_servico"]
-        assert desk.bridge.sent[3][1]["servico"] == "trocar oleo" and desk.bridge.sent[3][1]["numero"] == "12399"
-        seen = {"servico": "46 - TROCAR OLEO", "motivo": "9 - CORRETIVA"}
-        desk.bridge.answer(os=ORDER, codigos={"servico": "46", "motivo": "9"}, nomes=seen, repetido=False)
-        assert actions(desk)[-1] == "ensaiar_servico" and "12399/2026 aberta" in desk.sheet.header.title
-        desk.sheet.confirm_button.click()
-        action, sent = desk.bridge.sent[4]
-        assert action == "lancar" and sent["servico"] == "46" and sent["esperado"] == seen
-        desk.bridge.answer(gravou=True, servicos=[PENDING])
-        assert desk.sheet.header.title == "Serviço lançado"
+    def test_a_doubt_about_the_service_never_opens_a_second_order(self, desk):
+        desk.handle(OrderRequest("abrir", fields=self.SAID))
+        desk.bridge.answer(gravou=True, numero="12399", ano="2026", nova=self.SEEN, faltou=[],
+                           escolher={"campo": "servico", "total": 2, "opcoes": [{"codigo": "46", "nome": "OLEO MOTOR"}, {"codigo": "47", "nome": "OLEO CAMBIO"}]})
+        desk.sheet.picked.emit(0)
+        assert actions(desk) == ["abrir", "lancar"]
+        assert desk.bridge.sent[1][1]["servico"] == "46" and desk.bridge.sent[1][1]["numero"] == "12399"
 
     def test_adding_a_service_asks_for_what_is_missing(self, desk):
         desk.handle(OrderRequest("servico", "12345"))
@@ -459,7 +439,7 @@ class TestDesk:
         assert actions(desk) == [] and not desk.sheet._error.isHidden()
         desk.sheet.fields["servico"].setText("122")
         desk.sheet.confirm_button.click()
-        assert actions(desk) == ["ensaiar_servico"]
+        assert actions(desk) == ["lancar"]
 
     @pytest.mark.parametrize("said,sent", [
         ({}, ("corretiva", "desgaste")), ({"causa": "vazamento"}, ("corretiva", "vazamento")),
