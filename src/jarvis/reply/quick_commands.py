@@ -237,6 +237,17 @@ def parse_spotify_link(text: str) -> Optional[str]:
     return f"spotify:{found.group(1)}:{found.group(2)}"
 
 
+def _watching(backend) -> bool:
+    """A video plays and Spotify does not, so "pausa" means the video."""
+    try:
+        reader = backend.video()
+        video = reader.now() if reader is not None else None
+        return bool(video and video.playing and not backend.now_playing())
+    except Exception as exc:
+        debug_log(f"video not read ({type(exc).__name__})", "reply")
+        return False
+
+
 def count_song(hit, cfg) -> None:
     """One more song for the trophies and the monthly look back."""
     from ..dxs import count
@@ -305,6 +316,10 @@ def try_quick_command(text: str, cfg, *, backend=None,
     from ..utils.windows_pc import PcControlError, get_pc_backend
 
     backend = backend or get_pc_backend()
+    if action == "pause" and _watching(backend):
+        from .quick_life import run_video
+
+        return run_video("pause", 0, backend)
     if client_factory is None:
         client_factory = lambda: SpotifyClient(  # noqa: E731
             getattr(cfg, "spotify_client_id", "") or "", token_path(cfg))

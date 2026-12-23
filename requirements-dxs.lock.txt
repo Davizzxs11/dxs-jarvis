@@ -290,5 +290,15 @@ webrtcvad-wheels==2.0.14
     # via -r /tmp/req-dxs.txt
 werkzeug==3.1.9
     # via flask
+winrt-runtime==3.2.1
+    # via -r /tmp/req-dxs.txt
+winrt-windows-foundation==3.2.1
+    # via -r /tmp/req-dxs.txt
+winrt-windows-foundation-collections==3.2.1
+    # via -r /tmp/req-dxs.txt
+winrt-windows-media-control==3.2.1
+    # via -r /tmp/req-dxs.txt
+winrt-windows-storage-streams==3.2.1
+    # via -r /tmp/req-dxs.txt
 yarl==1.25.1
     # via aiohttp

@@ -1,7 +1,5 @@
-1.15.0
-- O Pingo chegou: um bichinho que mora na ilha, dorme a noite e danca com a musica.
-- Rotinas suas: "quando eu falar cheguei, abre o Spotify e toca minhas curtidas".
-- Contas, anotacoes, ideias de video, senha do Wi-Fi, pega cor e texto da tela.
-- "Por que o PC ta lento?", faxina, tempo de jogo, conquistas e retrospectiva.
-- Ilha na batida da musica, abertura DXS e temas Clima, Halloween, Carnaval e Copa.
-- Link de playlist toca direto e ele acerta melhor o artista.
+1.16.0
+- A ilha acompanha o video do navegador: titulo, canal, capa, cores, som e quanto falta.
+- Botoes de voltar e avancar 10 segundos, "pausa o video", "volta 30 segundos", "que video e esse?".
+- Em video de tela cheia ela fica bem de leve. Em jogo continua sumindo.
+- Essa versao baixa uma peca pequena (menos de 1 MB) na primeira vez que abrir.

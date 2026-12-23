@@ -62,6 +62,15 @@ _WHEN = (("ontem", re.compile(r"\b(?:de |do dia de )?ontem\b")), ("hoje", re.com
 _FILE_NOISE = set("que eu a o as os de do da dos das no na nos nas em um uma com pra para por mexi mexendo abri salvei fiz baixei usei editei criei tava estava "
                   "chamada chamado sobre nome tem mais recente ultima ultimo meu minha e aquele aquela tirei ai la aqui ver".split())
 
+# ── the video being watched ─────────────────────────────────────────────
+_VIDEO_WORD = r"(?:o\s+|esse\s+|este\s+|a\s+|essa\s+)?(?:video|live|filme|serie|episodio)"
+_VIDEO_PAUSE = re.compile(rf"(?:pausa|pause|pausar|para|pare|parar)\s+{_VIDEO_WORD}")
+_VIDEO_PLAY = re.compile(rf"(?:continua|continue|despausa|despause|volta|solta|toca|da play n[oa]?|play n[oa]?)\s+{_VIDEO_WORD}")
+_VIDEO_WHAT = re.compile(r"(?:que|qual)\s+(?:o\s+nome\s+d[eo]\s+|e\s+)?(?:o\s+|esse\s+)?video\s*(?:e\s+esse|esse|ta tocando|que ta tocando|eu to vendo|que eu to vendo)?|que video to vendo")
+_NUMBERS = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "cinco": 5, "dez": 10, "quinze": 15, "vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50}
+_JUMP = re.compile(rf"(?P<verb>volta|volte|voltar|retrocede|avanca|avance|avancar|adianta|adiante|pula|pule|pular)\s+(?:{_VIDEO_WORD}\s+)?(?:em\s+|mais\s+|uns\s+)?"
+                   rf"(?P<amount>\d{{1,3}}|{'|'.join(_NUMBERS)})\s*(?P<unit>s|seg|segs|segundos?|min|mins|minutos?)(?:\s+(?:do|no|n?esse)?\s*(?:video|live|filme))?")
+
 # ── the screen ──────────────────────────────────────────────────────────
 _LOOK = re.compile(
     r"\b(?:olha|olhe|ve|veja|le|leia|analisa|analise|explica|explique|enxerga|traduz|traduza|resume|resuma)\b.*\b(?:tela|esse erro|essa mensagem|essa janela|esse aviso)\b"
@@ -126,12 +135,27 @@ def _files(t: str) -> Optional[Request]:
     return ("files", FileQuery(_KIND_WORDS[found.group("kind")], words, when, opening))
 
 
+def _video(t: str) -> Optional[Request]:
+    if _VIDEO_PAUSE.fullmatch(t):
+        return ("video", ("pause", 0))
+    if _VIDEO_PLAY.fullmatch(t):
+        return ("video", ("play", 0))
+    if _VIDEO_WHAT.fullmatch(t):
+        return ("video", ("what", 0))
+    found = _JUMP.fullmatch(t)
+    if not found:
+        return None
+    amount = found.group("amount")
+    seconds = (_NUMBERS[amount] if amount in _NUMBERS else int(amount)) * (60 if found.group("unit").startswith("m") else 1)
+    return ("video", ("jump", -seconds if found.group("verb").startswith(("volt", "retro")) else seconds))
+
+
 def parse_life(text: str) -> Optional[Request]:
     """``(what, detail)`` for one of the everyday requests, else None."""
     t = strip_addressing(text)
     if not t or len(t) > 140:
         return None
-    for read in (_theme, _manner, _scene, _windows, _files):
+    for read in (_theme, _manner, _scene, _video, _windows, _files):
         request = read(t)
         if request is not None:
             return request
@@ -139,6 +163,27 @@ def parse_life(text: str) -> Optional[Request]:
 
 
 # ── running them ────────────────────────────────────────────────────────
+def run_video(action: str, seconds: int, pc) -> str:
+    from ..utils.media_sessions import jump_text
+
+    reader = pc.video()
+    if reader is None:
+        return "Não consigo ver o player desse PC."
+    try:
+        now = reader.now()
+        if now is None:
+            return "Não achei nenhum vídeo aberto."
+        if action == "what":
+            return f"É “{now.title}”" + (f", do canal {now.channel}." if now.channel else ".")
+        done = reader.command(action, seconds)
+    except Exception as exc:
+        debug_log(f"video command failed ({type(exc).__name__})", "reply")
+        return "O navegador não respondeu agora."
+    if not done:
+        return "Esse site não deixa pular por aqui." if action == "jump" else "Esse site não aceitou o comando."
+    return {"pause": "Pausei o vídeo.", "play": "Soltei o vídeo."}.get(action) or jump_text(seconds)
+
+
 def _place_windows(plan, pc) -> str:
     from ..utils.windows_pc import PcControlError
 
@@ -187,6 +232,8 @@ def run_life(request: Request, cfg, pc, tell: Callable[..., None], save: Callabl
                 "serio": "Certo. Respostas diretas a partir de agora."}[detail]
     if what == "windows":
         return _place_windows(detail, pc)
+    if what == "video":
+        return run_video(*detail, pc)
     if what == "files":
         return _find(detail, pc, tell)
     tell("look", question=detail)

@@ -89,6 +89,21 @@ meter Windows keeps for Spotify, 30 times a second, and turns what is louder
 than the recent average into a pulse. It measures volume, not frequencies, and
 no sound is recorded. The equaliser, the light and Pingo follow it.
 
+### Video (`jarvis/utils/media_sessions.py`, `dxs_video`)
+
+The video playing in a browser or player comes from the media sessions Windows
+keeps for the media keys (`winrt-Windows.Media.Control`), read every 1.5 s off
+the GUI thread. While it plays it takes the place of the music in the drop, the
+player, the colours and the beat, which follows the program that plays it. A
+paused one stays in the player until there is music. Browsers report the position only when something changes,
+so the time since the report is added. The outer buttons of the player jump ten
+seconds; a page that refuses says so. By voice: pause, go on, jump and "que
+vídeo é esse". A plain "pausa" means the video when Spotify is not playing.
+
+With `dxs_video_fullscreen` the island stays, fainter, over a video in full
+screen, which is told from a game by the program in front being the one that
+plays the video. Without the library, or outside Windows, there is just no video.
+
 ### Lyrics (`jarvis/utils/lyrics.py`)
 
 With `dxs_lyrics` on and Spotify connected, the music drop stretches to the line

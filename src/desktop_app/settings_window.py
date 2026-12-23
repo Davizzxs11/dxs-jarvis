@@ -164,6 +164,12 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("dxs_copy_help", "Ajuda com o que eu copio",
       "Oferece traduzir, resumir ou responder. O texto só vai pra IA quando você clica",
       "dxs", "bool")
+    f("dxs_video", "Acompanhar o vídeo",
+      "A ilha mostra e segue o vídeo que está tocando no navegador",
+      "dxs", "bool")
+    f("dxs_video_fullscreen", "Ficar no vídeo em tela cheia",
+      "A ilha continua, mais transparente, sobre um vídeo em tela cheia. Em jogo ela some",
+      "dxs", "bool")
     f("dxs_pet", "Pingo na ilha",
       "O bichinho que mora na ilha, dorme à noite e dança com a música",
       "dxs", "bool")

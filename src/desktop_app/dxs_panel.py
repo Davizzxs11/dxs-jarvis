@@ -2633,6 +2633,8 @@ class SettingsPage(Page):
         for key, text, on, off in (
                 ("dxs_notices", "Avisar calor, chuva e downloads", "Te aviso quando precisar", "Sem avisos meus"),
                 ("dxs_copy_help", "Ajudar com o que eu copio", "Copiou um texto, eu apareço", "Não apareço mais quando você copia"),
+                ("dxs_video", "Acompanhar o vídeo", "A ilha segue o vídeo do navegador", "Não sigo mais o vídeo"),
+                ("dxs_video_fullscreen", "Ficar no vídeo em tela cheia", "Fico por cima do vídeo, bem de leve", "Sumo em qualquer tela cheia"),
                 ("dxs_pet", "Pingo na ilha", "O Pingo tá na ilha", "O Pingo foi descansar"),
                 ("dxs_beat", "Ilha na batida da música", "A ilha segue o som do Spotify", "Ilha sem batida"),
                 ("dxs_opening", "Abertura DXS", "Toca na primeira vez que eu ligar no dia", "Sem abertura"),

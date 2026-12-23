@@ -1108,8 +1108,8 @@ def test_music_news_after_the_window_is_gone_is_ignored(qapp, monkeypatch):
     win._music_worker = None
     win._poll_music()
     worker = win._music_worker
-    worker.done.emit("A - B", False)
+    worker.done.emit("A - B", False, "")
     assert not win.now_playing.isHidden()
     sip.delete(win)
-    worker.done.emit("C - D", False)
+    worker.done.emit("C - D", False, "")
     assert errors == []

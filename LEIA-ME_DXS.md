@@ -53,6 +53,7 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 - **Avisos sozinho**: placa de vídeo quente, memória ou disco no limite, chuva na sua hora de sair e download pronto.
 - **Ditado**: segure **Ctrl + Win**, fale e solte. O texto sai onde estiver o cursor, em qualquer programa. Precisa de microfone.
 
+- **Acompanha o vídeo**: tocou um vídeo no navegador, a ilha mostra o título, o canal, a capa e quanto falta, pega as cores dele e pulsa com o som. No player, **-10** e **+10** pulam 10 segundos. "Pausa o vídeo", "volta 30 segundos", "que vídeo é esse?". Em tela cheia ela fica bem de leve por cima; em jogo, some. O que dá pra fazer depende de cada site.
 - **Rotinas suas**: "quando eu falar cheguei, abre o Spotify, abre o Discord e toca minhas curtidas". Depois é só falar "cheguei". "Minhas rotinas" mostra todas e "esquece a rotina cheguei" apaga.
 - **Contas**: "quanto é 15% de 380", "50 dólares em reais", "10 km em milhas".
 - **Anotações**: "anota aí: comprar cabo HDMI", "anota essa ideia: …", "o que eu anotei sobre cabo?", "minhas ideias".

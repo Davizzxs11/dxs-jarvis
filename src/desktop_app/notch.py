@@ -153,12 +153,32 @@ class MusicInfo:
     playing: bool = True
     art_url: Optional[str] = None
     fetched_at: float = 0.0
+    program: str = ""            # executable stem of a video's program, "" for Spotify
 
     def position_ms(self, now: float) -> int:
         if not self.duration_ms:
             return 0
         extra = (now - self.fetched_at) * 1000 if self.playing else 0
         return int(min(self.duration_ms, self.progress_ms + extra))
+
+
+@dataclass
+class Cover:
+    """The picture of what plays: sharp, blurred for the background, and its colours."""
+    key: Optional[str] = None
+    picture: Optional[QPixmap] = None
+    blur: Optional[QPixmap] = None
+    colours: Optional[List[QColor]] = None
+
+    @classmethod
+    def of(cls, key: str, data: bytes, accent: QColor) -> "Cover":
+        image = QImage()
+        if not image.loadFromData(data):
+            return cls(key)
+        side = min(image.width(), image.height())  # a wide picture keeps its middle
+        square = image.copy((image.width() - side) // 2, (image.height() - side) // 2, side, side)
+        small = square.scaled(204, 204, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        return cls(key, QPixmap.fromImage(small), art.blurred(square), art.cover_palette(square, accent))
 
 
 @dataclass
@@ -181,8 +201,9 @@ class _BeatWorker(QThread):
 
     STEP = 0.033
 
-    def __init__(self):
+    def __init__(self, program: str = "spotify"):
         super().__init__()
+        self.program = program
         self.value, self._stop = 0.0, False
         self.heard = False           # there is a real sound to follow
 
@@ -194,7 +215,7 @@ class _BeatWorker(QThread):
 
         average = 0.0
         try:
-            level = get_pc_backend().sound_meter("spotify")
+            level = get_pc_backend().sound_meter(self.program)
             while not self._stop:
                 now = level()
                 self.heard = now is not None
@@ -238,7 +259,7 @@ class _WeatherWorker(QThread):
 class _PcPollWorker(QThread):
     """Read the Spotify window title and the full-screen state off the GUI thread."""
 
-    done = pyqtSignal(object, bool)
+    done = pyqtSignal(object, bool, str)   # song, full screen, program in front
 
     def run(self):  # pragma: no cover - Windows only
         from jarvis.utils.windows_pc import get_pc_backend
@@ -252,7 +273,49 @@ class _PcPollWorker(QThread):
             fullscreen = backend.foreground_is_fullscreen()
         except Exception:
             fullscreen = False
-        self.done.emit(track, fullscreen)
+        try:
+            front = backend.foreground_program() if fullscreen else ""
+        except Exception:
+            front = ""
+        self.done.emit(track, fullscreen, front)
+
+
+class _VideoWorker(QThread):
+    """Read the video playing in the browser, with its picture when it is a new one, or send it a command."""
+
+    done = pyqtSignal(object, object)      # Video or None, picture bytes or None
+    refused = pyqtSignal()
+    _pictures: Dict[str, bytes] = {}       # only the last one
+
+    def __init__(self, command: Optional[tuple] = None):
+        super().__init__()
+        self._command = command
+
+    def run(self):
+        from jarvis.utils.windows_pc import get_pc_backend
+
+        try:
+            reader = get_pc_backend().video()
+            if reader is None:
+                self.done.emit(None, None)
+                return
+            if self._command is not None and not reader.command(*self._command):
+                self.refused.emit()
+            elif self._command is not None:
+                _time.sleep(0.35)  # the browser takes a moment to report the change
+            video = reader.now()
+            picture = None
+            if video is not None:
+                key = f"{video.app}|{video.title}"
+                picture = _VideoWorker._pictures.get(key)
+                if picture is None:
+                    picture = reader.picture(video)
+                    if picture:
+                        _VideoWorker._pictures = {key: picture}
+            self.done.emit(video, picture)
+        except Exception as exc:
+            debug_log(f"video not read ({type(exc).__name__})", "desktop")
+            self.done.emit(None, None)
 
 
 class _SpotifyNowWorker(QThread):
@@ -414,10 +477,12 @@ class NotchWindow(QWidget):
         self._sheet_open = False
         self._track: Optional[str] = None
         self._api_music: Optional[MusicInfo] = None
-        self._art: Optional[QPixmap] = None
-        self._art_blur: Optional[QPixmap] = None
-        self._art_url: Optional[str] = None
-        self._colours: Optional[List[QColor]] = None
+        self._song_cover, self._video_cover = Cover(), Cover()
+        self.video_on = self.video_in_fullscreen = False   # the app turns them on, from the config
+        self._video: Optional[MusicInfo] = None            # playing or paused in the browser
+        self._video_last = False                           # the video was the last thing playing
+        self._video_worker: Optional[_VideoWorker] = None
+        self._over_video = False                           # staying over a video in full screen
         self._last_song = ""
         self._announce_until = 0.0
         self._weather: Optional[dict] = None
@@ -450,6 +515,7 @@ class NotchWindow(QWidget):
         self._frame_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._slow_timer = timer(1500, self._on_slow_tick)
         self._spotify_timer = timer(3000, self._poll_spotify)
+        self._video_timer = timer(1500, self._poll_video)
         self._weather_timer = timer(20 * 60 * 1000, self.refresh_weather)
         self._refresh_soon = timer(800, self._on_slow_tick, self._poll_spotify, once=True)
         self._first_poll = timer(1200, self._poll_spotify, self.refresh_weather, once=True)
@@ -485,7 +551,7 @@ class NotchWindow(QWidget):
             self.raise_()
         if not self._frame_timer.isActive():
             self._last_frame = _time.monotonic()
-            for timer in (self._frame_timer, self._slow_timer, self._spotify_timer, self._weather_timer,
+            for timer in (self._frame_timer, self._slow_timer, self._spotify_timer, self._video_timer, self._weather_timer,
                           self._first_poll):
                 timer.start()
 
@@ -591,8 +657,8 @@ class NotchWindow(QWidget):
 
     def music_snapshot(self):
         """(MusicInfo or None, cover QPixmap or None, cover colour), paused songs included."""
-        info = self._api_music if self._api_music is not None else self._music_info()
-        picture = self._art if self._api_music is not None and info is not None else None
+        info = self._player_info()
+        picture = self._cover().picture if info is not None else None
         return info, picture, QColor(self._palette(True)[0])
 
     def weather_snapshot(self) -> Optional[dict]:
@@ -601,6 +667,9 @@ class NotchWindow(QWidget):
     def press_media(self, action: str) -> None:
         from jarvis.utils.windows_pc import PcControlError, get_pc_backend
 
+        if self._shows_video():
+            self._command_video(action)
+            return
         try:
             get_pc_backend().media_key(action)
         except PcControlError as exc:
@@ -695,7 +764,23 @@ class NotchWindow(QWidget):
         return ((self._pending is not None and now < self._pending["until"])
                 or (self._reply is not None and now < self._reply["until"]))
 
+    def _video_plays(self) -> bool:
+        return self.video_on and self._video is not None and self._video.playing
+
+    def _shows_video(self) -> bool:
+        """What the player shows is the video, not the song."""
+        if self._video is None or not self.video_on:
+            return False
+        song = (self._api_music is not None and self._api_music.playing) or bool(self._track)
+        return self._video.playing or (not song and self._video_last)
+
+    def _cover(self) -> Cover:
+        return self._video_cover if self._shows_video() else self._song_cover
+
     def _music_info(self) -> Optional[MusicInfo]:
+        """What plays right now. A video being watched comes before the music."""
+        if self._video_plays():
+            return self._video
         if self._api_music is not None and self._api_music.playing:
             return self._api_music
         if self._track:
@@ -705,7 +790,7 @@ class NotchWindow(QWidget):
 
     def _player_info(self) -> Optional[MusicInfo]:
         """What the player shows: the song playing or the one that was paused."""
-        return self._music_info() or self._api_music
+        return self._music_info() or (self._video if self._shows_video() else self._api_music)
 
     def _mode(self) -> str:
         if self._alert_active():
@@ -728,8 +813,8 @@ class NotchWindow(QWidget):
         return self._w, self._h, self._r, self._drop, self._scale, self._split, self._drop_w
 
     def _palette(self, music: bool = False) -> List[QColor]:
-        if (music or self._music_info()) and self._colours:
-            return self._colours
+        if (music or self._music_info()) and self._cover().colours:
+            return self._cover().colours
         return themes.palette(self.theme) or art.companions(self.accent)
 
     def _bar_width(self) -> float:
@@ -764,7 +849,8 @@ class NotchWindow(QWidget):
     def _lyric(self) -> Optional[dict]:
         """The line being sung: its rows, how much has passed, how long it is on and the rows before it."""
         info = self._api_music
-        if not self.lyrics_on or info is None or not info.playing or _time.monotonic() < self._announce_until:
+        if (not self.lyrics_on or info is None or not info.playing or self._shows_video()
+                or _time.monotonic() < self._announce_until):
             return None
         lines = self._book.known(info.title, info.artist)
         if not lines:
@@ -1045,6 +1131,9 @@ class NotchWindow(QWidget):
         self._joy = max(0.0, self._joy - dt)
         self._follow_beat()
         self._playing += ((1.0 if self._music_info() else 0.0) - self._playing) * (1 - math.exp(-dt * 5))
+        faint = 0.62 if self._over_video and mode == "bar" and not self._near else 1.0  # out of the way of the picture
+        if abs(self.windowOpacity() - faint) > 0.01 and self.windowOpacity() > 0.05:  # 0 is the helper taking a picture
+            self.setWindowOpacity(self.windowOpacity() + (faint - self.windowOpacity()) * min(1.0, dt * 6 + 0.02))
         if self._mouse is not None:
             self._track_mouse(self._mouse)  # the island moves under a still mouse
             follow = 1 - math.exp(-dt * 13)
@@ -1059,11 +1148,12 @@ class NotchWindow(QWidget):
         """The listener runs only while there is a pulse to show."""
         wanted = self.beat_on and self.isVisible() and self._music_info() is not None
         running = self._beat_worker is not None and self._beat_worker.isRunning()
-        if wanted and not running:
-            self._beat_worker = _BeatWorker()
+        program = (self._video.program if self._shows_video() else "") or "spotify"
+        if running and (not wanted or self._beat_worker.program != program):
+            self._beat_worker.stop()  # a new one starts once this is gone
+        elif wanted and not running:
+            self._beat_worker = _BeatWorker(program)
             self._beat_worker.start()
-        elif running and not wanted:
-            self._beat_worker.stop()
         self._beat = self._beat_worker.value if wanted and running else 0.0
 
     def stop_listening_to_music(self) -> None:
@@ -1118,11 +1208,14 @@ class NotchWindow(QWidget):
         self._pc_worker.done.connect(self._on_pc_polled)
         self._pc_worker.start()
 
-    def _on_pc_polled(self, track, fullscreen: bool) -> None:
+    def _on_pc_polled(self, track, fullscreen: bool, front: str = "") -> None:
         self._track = track
         self._notice_song()
         busy = self._alert_active() or self._reply_active() or self._sheet_open
-        suppress = bool(fullscreen and self.hide_in_fullscreen and not busy)
+        watching = bool(fullscreen and self.video_in_fullscreen and self._video_plays() and self._video.program
+                        and self._video.program in front.replace("/", "\\").rsplit("\\", 1)[-1].lower())
+        self._over_video = watching
+        suppress = bool(fullscreen and self.hide_in_fullscreen and not busy and not watching)
         if suppress != self._suppressed_by_fullscreen:
             self._suppressed_by_fullscreen = suppress
             if suppress:
@@ -1140,6 +1233,51 @@ class NotchWindow(QWidget):
             self._announce_until = _time.monotonic() + ANNOUNCE_SECONDS
         if name:
             self._last_song = name
+
+    # ── the video in the browser ─────────────────────────────────────
+    def _poll_video(self) -> None:
+        if not self.video_on:
+            self._video = None
+            return
+        if self._video_worker is None or not self._video_worker.isRunning():
+            self._start_video(None)
+
+    def _start_video(self, command: Optional[tuple]) -> None:
+        self._video_worker = _VideoWorker(command)
+        self._video_worker.done.connect(self._on_video)
+        self._video_worker.refused.connect(self._video_refused)
+        self._video_worker.start()
+
+    def _command_video(self, action: str) -> None:
+        """The player's buttons: jump ten seconds, or play and pause."""
+        jump = {"previous": -10, "next": 10}.get(action)
+        if self._video_worker is not None and self._video_worker.isRunning():
+            self._video_worker.wait(400)
+        now = _time.monotonic()
+        self._video.progress_ms, self._video.fetched_at = self._video.position_ms(now), now  # answer at once, confirm later
+        if jump is None:
+            self._video.playing = not self._video.playing
+        else:
+            self._video.progress_ms = max(0, min(self._video.duration_ms, self._video.progress_ms + jump * 1000))
+        self._start_video(("toggle", 0) if jump is None else ("jump", jump))
+
+    def _video_refused(self) -> None:
+        self.show_tip(Tip("video", "Esse site não deixa", "O player dele não aceita comando de fora.", "play", ("#ff5c8a", "#d93a9b"), (("ok", "Beleza"),), None, 5.0))
+
+    def _on_video(self, video, picture) -> None:
+        """What the worker read: a ``media_sessions.Video`` or None."""
+        song = (self._api_music is not None and self._api_music.playing) or bool(self._track)
+        if video is None or not self.video_on:
+            self._video, self._video_last = None, False
+            return
+        self._video = MusicInfo(video.title, video.channel, video.position_ms, video.duration_ms, video.playing, None, _time.monotonic(), video.program)
+        self._video_last = video.playing or (self._video_last and not song)
+        key = f"{video.app}|{video.title}"
+        if picture and self._video_cover.key != key:
+            self._video_cover = Cover.of(key, picture, self.accent)
+        elif self._video_cover.key != key:
+            self._video_cover = Cover()
+        self._notice_song()
 
     def _poll_spotify(self) -> None:
         if self._spotify_worker is not None and self._spotify_worker.isRunning():
@@ -1165,15 +1303,9 @@ class NotchWindow(QWidget):
         if info is None:
             return
         if not info.art_url:
-            self._art = self._art_blur = self._art_url = self._colours = None
-        elif art_bytes and info.art_url != self._art_url:
-            image = QImage()
-            if image.loadFromData(art_bytes):
-                self._art = QPixmap.fromImage(image.scaled(
-                    204, 204, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
-                self._art_blur = art.blurred(image)
-                self._art_url = info.art_url
-                self._colours = art.cover_palette(image, self.accent)
+            self._song_cover = Cover()
+        elif art_bytes and info.art_url != self._song_cover.key:
+            self._song_cover = Cover.of(info.art_url, art_bytes, self.accent)
         self._notice_song()
         self._ask_lyrics()
 
@@ -1303,7 +1435,7 @@ class NotchWindow(QWidget):
             p.setOpacity(amount)
             grown = 1.6 * self._beat
             cover = QRectF(rect.left() + 6, rect.center().y() - 14, 28, 28).adjusted(-grown, -grown, grown, grown)
-            self._paint_cover(p, cover, 14, t, spinning=True)
+            self._paint_cover(p, cover, 14, t, spinning=not self._shows_video())
             if info.duration_ms:
                 ring = cover.adjusted(-1.5, -1.5, 1.5, 1.5)
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1361,14 +1493,15 @@ class NotchWindow(QWidget):
         clip = art.squircle(rect, radius)
         p.save()
         p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
-        if self._art is not None:
+        picture = self._cover().picture
+        if picture is not None:
             if spinning:
                 p.translate(rect.center())
                 p.rotate(t * 24 % 360)
                 p.translate(-rect.center())
             side = max(rect.width(), rect.height()) * (1.05 if spinning else 1.0)
             target = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
-            p.drawPixmap(target, self._art, QRectF(self._art.rect()))
+            p.drawPixmap(target, picture, QRectF(picture.rect()))
         else:
             colours = self._palette()
             wash = QLinearGradient(rect.topLeft(), rect.bottomRight())
@@ -1376,7 +1509,7 @@ class NotchWindow(QWidget):
             wash.setColorAt(1, colours[0].darker(150))
             p.fillRect(rect, wash)
             side = rect.width() * 0.56
-            paint_icon(p, "music", QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side), INK)
+            paint_icon(p, "play" if self._shows_video() else "music", QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side), INK)
         p.restore()
 
     def _paint_voice(self, p: QPainter, rect: QRectF, t: float) -> None:
@@ -1656,12 +1789,13 @@ class NotchWindow(QWidget):
             p.setPen(QColor("#1a1030"))
             p.drawText(pill.adjusted(36, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, "Curtidas")
             return
-        if self._art_blur is not None:
+        blur = self._cover().blur
+        if blur is not None:
             p.setOpacity(p.opacity() * 0.9)
             drift = 26 * math.sin(t * 0.23)
             side = tile.width() * 1.15
             p.drawPixmap(QRectF(tile.center().x() - side / 2 + drift, tile.center().y() - side / 2, side, side),
-                         self._art_blur, QRectF(self._art_blur.rect()))
+                         blur, QRectF(blur.rect()))
             p.setOpacity(p.opacity() / 0.9)
             p.fillRect(tile, QColor(9, 6, 18, 128))
         else:
@@ -1704,6 +1838,11 @@ class NotchWindow(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(INK) if name == "play_pause" else alpha("#ffffff", 0.02 + 0.2 * k))
             p.drawEllipse(c, size, size)
+            if name != "play_pause" and self._shows_video():
+                p.setFont(sans(13, Weight.Bold))
+                p.setPen(QColor(INK))
+                p.drawText(self._hot[name], Qt.AlignmentFlag.AlignCenter, "-10" if name == "previous" else "+10")
+                continue
             half = 10 if name == "play_pause" else 9.5
             icon = ("pause" if info.playing else "play") if name == "play_pause" else name
             paint_icon(p, icon, QRectF(cx - half, middle - half, 2 * half, 2 * half), "#1a1030" if name == "play_pause" else INK)

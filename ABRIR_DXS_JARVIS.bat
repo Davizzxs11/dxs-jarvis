@@ -25,6 +25,15 @@ if exist "%PYW%" if exist "%STAMP%" (
     fc /b "%STAMP%" "%LOCK%" >nul 2>&1 && goto :abrir
 )
 
+if exist "%STAMP%" (
+    echo.
+    echo    DXS JARVIS - atualizando as pecas
+    echo.
+    echo  Baixa so o que mudou. Nao feche esta janela.
+    echo.
+    goto :instalar
+)
+
 echo.
 echo  ===============================================
 echo    DXS JARVIS - instalacao (so na primeira vez)
@@ -33,6 +42,8 @@ echo.
 echo  Vai baixar uns 3 GB. Pode levar de 5 a 15 minutos.
 echo  Nao feche esta janela.
 echo.
+
+:instalar
 
 if not exist "%UV%" (
     echo  [1/4] Baixando o instalador uv...
@@ -53,6 +64,8 @@ if errorlevel 1 goto :erro
 
 echo  [3/4] Instalando as dependencias...
 "%UV%" pip install --python "%PY%" --only-binary :all: -r "%LOCK%"
+REM Uma atualizacao que nao baixou tudo nao impede de abrir: tenta de novo na proxima vez.
+if errorlevel 1 if exist "%STAMP%" goto :abrir
 if errorlevel 1 goto :erro
 copy /y "%LOCK%" "%STAMP%" >nul
 

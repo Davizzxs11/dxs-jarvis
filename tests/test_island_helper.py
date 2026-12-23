@@ -237,7 +237,7 @@ def test_notices_open_documents_but_never_programs(island, make, tmp_path):
 def test_choices_follow_the_config(island, make):
     helper = make()
     cfg = SimpleNamespace(dxs_copy_help=False, dxs_notices=False, dxs_leave_time="16:00", dxs_lyrics=True, dxs_island_theme="gelo",
-                          dxs_pet=True, dxs_beat=False)
+                          dxs_pet=True, dxs_beat=False, dxs_video=True, dxs_video_fullscreen=False)
     helper.configure(cfg)
     assert island.theme == "gelo" and island.lyrics_on and island.pet_on and helper.watch.leave_time == "16:00"
 

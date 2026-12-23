@@ -184,6 +184,7 @@ class IslandHelper(QObject):
         if notch is not None:
             notch.lyrics_on = bool(cfg.dxs_lyrics)
             notch.set_theme(cfg.dxs_island_theme)
+            notch.video_on, notch.video_in_fullscreen = bool(cfg.dxs_video), bool(cfg.dxs_video_fullscreen)
             notch.pet_on, notch.beat_on = bool(cfg.dxs_pet), bool(cfg.dxs_beat)
         if not self._watch_timer.isActive():
             self._watch_timer.start()

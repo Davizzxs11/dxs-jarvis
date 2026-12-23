@@ -144,6 +144,10 @@ class PcBackend:
         """Path of the program in front, "" when unknown."""
         return ""
 
+    def video(self):
+        """The ``VideoReader`` of what plays outside Spotify, None when there is no way to know."""
+        return None
+
     def sound_meter(self, app: str) -> Callable[[], Optional[float]]:
         """A function that tells how loud the program sounds now, 0 to 1. Call both on the same thread."""
         return lambda: None
@@ -252,6 +256,7 @@ def find_browser(name: str) -> Optional[str]:
 
 class WindowsPcBackend(PcBackend):
     supported = True
+    _video = False  # not looked for yet
 
     # ── media ────────────────────────────────────────────────────────
     def media_key(self, action: str) -> None:
@@ -570,6 +575,13 @@ class WindowsPcBackend(PcBackend):
             return psutil.Process(pid.value).exe() if pid.value else ""
         except (psutil.Error, OSError):
             return ""
+
+    def video(self):
+        if self._video is False:
+            from .media_sessions import open_reader
+
+            self._video = open_reader()
+        return self._video
 
     def sound_meter(self, app: str) -> Callable[[], Optional[float]]:
         import comtypes

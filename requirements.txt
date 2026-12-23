@@ -34,6 +34,12 @@ faiss-cpu>=1.7.4
 # DXS edition: per-application volume through the Windows audio session API
 pycaw==20260927; sys_platform == "win32"
 comtypes>=1.4.0; sys_platform == "win32"
+# and the video playing in the browser, from the media sessions of Windows
+winrt-runtime==3.2.1; sys_platform == "win32"
+winrt-Windows.Media.Control==3.2.1; sys_platform == "win32"
+winrt-Windows.Storage.Streams==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==3.2.1; sys_platform == "win32"
 
 # NVIDIA CUDA libraries for GPU-accelerated speech recognition on Windows
 nvidia-cublas-cu12>=12.8.0; sys_platform == "win32"
