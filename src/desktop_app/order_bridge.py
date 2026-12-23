@@ -31,7 +31,7 @@ from jarvis.utils.work_orders import SCRIPT_NAME, site_script_path
 
 PORT = 47631
 POLL_SECONDS = 25.0
-WRITES = ("encerrar", "executar", "abrir", "lancar")
+WRITES = ("encerrar", "executar", "abrir", "lancar", "anotar")
 READ_LIMIT, WRITE_LIMIT, PICKUP_LIMIT, WAIT_LIMIT = 60.0, 120.0, 12.0, 300.0
 MAX_BODY = 512 * 1024
 

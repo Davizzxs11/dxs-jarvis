@@ -162,3 +162,19 @@ def test_the_article_is_not_an_order(text):
 def test_a_service_on_an_order_that_is_opened_to_see_it():
     request = parse_order("abre a O.S. 12345 e coloca o serviço trocar pneu", NOW)
     assert (request.action, request.number, request.fields) == ("servico", "12345", {"servico": "trocar pneu"})
+
+
+@pytest.mark.parametrize("text,action,note", [
+    ("abre os pro 6000 trocar pneu e coloca nas observações pneu dianteiro furado", "abrir", "pneu dianteiro furado"),
+    ("abra uma O.S. pro 6000, serviço trocar pneu, setor de pintura, prognóstico vazamento de óleo no cárter, condutor 1234", "abrir", "vazamento de óleo no cárter"),
+    ("coloca nas observações da O.S. 12345 vazamento no cárter", "anotar", "vazamento no cárter"),
+    ("coloca o prognóstico revisão geral na O.S. 12345", "anotar", "revisão geral"),
+    ("prognóstico da os 12345: trocar mangueira por outra", "anotar", "trocar mangueira por outra"),
+    ("coloca o serviço trocar pneu na O.S. 12345, prognóstico pneu furado", "servico", "pneu furado"),
+])
+def test_the_note_keeps_the_users_words(text, action, note):
+    request = parse_order(text, NOW)
+    assert request.action == action and request.fields["prognostico"] == note
+    assert request.number == ("" if action == "abrir" else "12345")
+    if action != "anotar":
+        assert request.fields["servico"] == "trocar pneu"

@@ -129,7 +129,7 @@ It exists only while a private userscript (`sistema-os.user.js`) is in the
 data folder. That file holds the address and the fields of the company's
 system, so it never enters this repository; the code here only knows the
 generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
-`ensaiar_servico`, `lancar`, `encerrar`, `executar`).
+`ensaiar_servico`, `lancar`, `anotar`, `encerrar`, `executar`).
 
 - **Private**: requests are recognised with plain rules on this PC. Speech that
   mentions a work order is handled before the intent judge and dropped from the
@@ -157,6 +157,14 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
 - **Meter**: the system fills the km or hours of the equipment. When it has
   none, the order goes with 0 and the sheet says so. If it had one in the
   rehearsal and not in the write, nothing is saved.
+- **Notes**: every new order gets its "prognóstico" in Observações, in capitals:
+  what was said, or the service when nothing was. It is written right after the
+  opening, then the service is confirmed; a step that fails says that the order
+  itself was opened. A note on an existing order (`anotar`) is added below what
+  is already written there, never over it.
+- **Notices**: the notice that the equipment has scheduled maintenance only
+  informs, so the script accepts it and the sheet shows it after the opening.
+  Any other message of the system stops the request.
 - **Names**: driver, box, type, service, reason, cause and destination can be
   said by code or by name. Names are looked up in the system's own lists; with
   several matches the sheet lists them and nothing is chosen for the user.

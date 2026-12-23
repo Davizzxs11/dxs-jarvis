@@ -14,14 +14,14 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from ..reply.quick_commands import normalise
 
 DXS_ORDER_PREFIX = "__DXS_ORDER__:"
 SCRIPT_NAME = "sistema-os.user.js"
 
-ACTIONS = ("consultar", "listar", "abrir", "encerrar", "executar", "servico", "ajuda")
+ACTIONS = ("consultar", "listar", "abrir", "encerrar", "executar", "servico", "anotar", "ajuda")
 
 
 def site_script_path(data_dir: Optional[Path] = None) -> Path:
@@ -226,10 +226,46 @@ def parse_names(prepared: str) -> Dict[str, str]:
     return names
 
 
+# "prognóstico trocar a mangueira", "nas observações da O.S. 12345 trocar a mangueira"
+_NOTE_WORD = r"(?:progn[oó]sticos?|diagn[oó]sticos?|observa[cç](?:[aã]o|[oõ]es))"
+_NOTE = re.compile(rf"(?i)\b{_NOTE_WORD}\b")
+_NOTE_ORDER = re.compile(r"(?i)\b(?:[nd]?[ao]\s+)?(?:o\s?\.?\s?s\b\.?|ordem(?:\s+de\s+servi[cç]o)?)\s*(?:n[uú]mero\s+)?\d[\d.]*(?:/\d{4})?")
+_NOTE_LEAD = re.compile(rf"(?i)^(?:[\s:,\"“]+|(?:é|eh|e|com|que|como|de|do|da|o|a|os|as|em|n[ao]s?)\s+|{_NOTE_WORD}\b)+")
+_NOTE_END = re.compile(r"(?i)[,;]|\s+(?:e\s+)?(?:(?:o|a|no|na|com|para o|pro)\s+)?(?:condutor|motorista|operador|box|setor|tipo|km|servi[cç]o|motivo|causa|coloque|coloca)\b")
+_NOTE_BEFORE = re.compile(r"(?i)[\s,]*\b(?:e\s+)?(?:coloca|coloque|colocar|p[oõ]e|ponha|adiciona|adicione|bota|bote|escreve|escreva|anota|anote|inclui|inclua|com)?"
+                          r"\s*(?:(?:o|a|os|as|um|uma|l[aá]|em|n[ao]s?)\s+)*$")
+
+
+def split_note(text: str) -> Tuple[str, str]:
+    """``(text without it, note)``: what goes in the order's own notes, in the user's spelling."""
+    found = _NOTE.search(text or "")
+    if not found:
+        return text, ""
+    before, after = text[:found.start()], text[found.end():]
+    order = _NOTE_ORDER.search(after)
+    if order:
+        before, after = _NOTE_BEFORE.sub("", before) + " " + order.group(0), after[:order.start()] + after[order.end():]
+    else:
+        before = _NOTE_BEFORE.sub("", before)
+    after = _NOTE_LEAD.sub("", after)
+    end = _NOTE_END.search(after)
+    note, rest = (after[:end.start()], after[end.start():]) if end else (after, "")
+    return f"{before}, {rest.lstrip(' ,;')}".strip(" ,"), note.strip(" .\"”")
+
+
 def parse_order(text: str, now: Optional[datetime] = None) -> Optional[OrderRequest]:
     """The request about a work order, ``ajuda`` when it is one but unclear, or None."""
     if not mentions_order(text):
         return None
+    text, note = split_note(text)
+    request = _parse_request(text, now) or OrderRequest("ajuda")
+    if note and request.action in ("consultar", "abrir", "servico"):
+        action = "anotar" if request.action == "consultar" else request.action
+        request = OrderRequest(action, request.number, request.year, {**request.fields, "prognostico": note})
+    return request
+
+
+def _parse_request(text: str, now: Optional[datetime] = None) -> Optional[OrderRequest]:
     now = now or datetime.now()
     with_commas = _prepare((text or "").replace(",", " virgula "))
     plain = _prepare(text)

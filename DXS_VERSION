@@ -1,5 +1,5 @@
-1.11.3
-- Pedidos de O.S. bem mais rapidos: o Chrome freava a aba que trabalha escondida, agora nao freia mais.
-- Entende "abra O.S pro X verificar vazamento, setor Y, coloque o servico solicitado" como uma O.S. nova.
-- O botao Abrir o sistema nao derruba mais o seu login.
-- Se o script do navegador estiver antigo, a ilha avisa e leva direto pra atualizar.
+1.12.0
+- Toda O.S. nova leva o prognostico em Observacoes e o servico solicitado. Sem falar o prognostico, ele usa o servico.
+- Da pra pedir: coloca nas observacoes da O.S. X vazamento no carter.
+- Corrigido o erro "A busca do sistema nao abriu" ao procurar condutor, box ou tipo pelo nome.
+- Se o veiculo tem lubrificacao ou preventiva programada, o Jarvis continua e mostra o aviso na ilha.

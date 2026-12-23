@@ -674,6 +674,8 @@ class NotchWindow(QWidget):
     def _place(self) -> None:
         big = max(self._h.value, self._h.target) > 62 or max(self._w.value, self._w.target) > 380
         width, height = FULL_WINDOW if big else SMALL_WINDOW
+        if big:  # a tall form of the work orders still gets its shadow
+            height = max(height, int(max(self._h.value, self._h.target)) + GAP + 56)
         screen = self.screen() or QApplication.primaryScreen()
         if screen is None:
             self.resize(width, height)
