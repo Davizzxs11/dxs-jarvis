@@ -128,6 +128,16 @@ def _isolate_dictation_history_path(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "default_history_path", lambda: tmp_path / "default-history.json")
 
 
+@pytest.fixture(autouse=True)
+def _isolate_dxs_data(tmp_path_factory, monkeypatch):
+    """Routines, notes and the life log never reach the user's own files."""
+    from jarvis.utils import dxs_stores
+
+    real, sandbox = dxs_stores.data_dir, tmp_path_factory.mktemp("dxs_data")
+    chosen = lambda cfg: str(getattr(cfg, "db_path", "") or "") not in ("", ":memory:")  # noqa: E731
+    monkeypatch.setattr(dxs_stores, "data_dir", lambda cfg=None: real(cfg) if chosen(cfg) else sandbox)
+
+
 @pytest.fixture(scope="session")
 def runtime_temp_root(tmp_path_factory):
     return tmp_path_factory.mktemp("jarvis_runtime_sandbox")

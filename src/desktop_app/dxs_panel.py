@@ -209,6 +209,7 @@ class PanelHooks:
         self.weather_changed: Optional[Callable[[], None]] = None
         self.connect_orders: Optional[Callable[[], None]] = None
         self.island_changed: Optional[Callable[[], None]] = None  # theme, lyrics, notices
+        self.island_tool: Optional[Callable[[str], None]] = None  # trophies, recap, broom, slow
         for key, value in kwargs.items():
             setattr(self, key, value)
 
@@ -2439,7 +2440,7 @@ class ThemePicker(Living):
     """The themes of the island as small living islands."""
 
     chosen = pyqtSignal(str)
-    COLUMNS, ROW = 2, 58
+    COLUMNS, ROW = 2, 55
 
     def __init__(self, accent: QColor, parent=None):
         super().__init__(parent)
@@ -2470,7 +2471,7 @@ class ThemePicker(Living):
     def paintEvent(self, event) -> None:
         p, t = start_painting(self), self.t()
         for key, r in self._places().items():
-            theme = theme_for(key, datetime.now())
+            theme = "chuva" if key == "clima" else theme_for(key, datetime.now())  # the weather one shows its rain
             shape = art.squircle(r, r.height() / 2)
             glass = QLinearGradient(r.topLeft(), r.bottomLeft())
             for stop, colour in enumerate(island_themes.LOOKS[theme].glass):
@@ -2618,6 +2619,13 @@ class SettingsPage(Page):
         manner.layout().addLayout(_hbox(QLabel("Ditado em qualquer lugar"), self.dictation, stretch_at=1))
         self.dictation_text = muted_label()
         manner.layout().addWidget(self.dictation_text)
+        manner.layout().addSpacing(6)
+        for icon, text, tones, tool in (("check", "Minhas conquistas", ("#ffd166", "#ffb224"), "trophies"),
+                                        ("spark", "Retrospectiva do mês", COLOURS["music"], "recap"),
+                                        ("broom", "Faxina no PC", COLOURS["reminders"], "broom")):
+            row = ActionRow(icon, text, *tones)
+            row.clicked.connect(lambda t=tool: self.panel.hooks.call("island_tool", t))
+            manner.layout().addWidget(row)
         manner.layout().addStretch(1)
 
         alone = self._card("Por conta própria", "bell", COLOURS["reminders"])
@@ -2625,6 +2633,9 @@ class SettingsPage(Page):
         for key, text, on, off in (
                 ("dxs_notices", "Avisar calor, chuva e downloads", "Te aviso quando precisar", "Sem avisos meus"),
                 ("dxs_copy_help", "Ajudar com o que eu copio", "Copiou um texto, eu apareço", "Não apareço mais quando você copia"),
+                ("dxs_pet", "Pingo na ilha", "O Pingo tá na ilha", "O Pingo foi descansar"),
+                ("dxs_beat", "Ilha na batida da música", "A ilha segue o som do Spotify", "Ilha sem batida"),
+                ("dxs_opening", "Abertura DXS", "Toca na primeira vez que eu ligar no dia", "Sem abertura"),
                 ("dxs_lyrics", "Letra da música na ilha", "Letra ligada, precisa do Spotify conectado", "Letra desligada")):
             switch = Toggle(self.panel.accent.name())
             switch.toggled.connect(lambda state, k=key, a=on, b=off: self._island({k: bool(state)}, a if state else b))

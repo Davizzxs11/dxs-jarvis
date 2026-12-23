@@ -96,6 +96,25 @@ def help_with_text(cfg: Any, action: str, text: str, direct: Optional[Callable] 
     return _clean(direct(f"{TEXT_ACTIONS[action]} {_TEXT_RULES}", f"<texto>\n{fenced}\n</texto>")) or NO_ANSWER
 
 
+VIDEO_PROMPTS = {
+    "ideas": ("Você ajuda um criador brasileiro de vídeos e lives de jogos e tecnologia. Dê 5 ideias de vídeo numeradas, cada uma com um título que dá "
+              "vontade de clicar e uma frase dizendo o que mostrar. Ideias que uma pessoa sozinha consegue gravar. Não invente fatos nem números."),
+    "titles": ("Você escreve pra um canal brasileiro do YouTube. Com base no tema, devolva nesta ordem: três opções de título com até 70 caracteres, uma "
+               "descrição de 3 a 5 frases e uma linha com 12 tags separadas por vírgula. Não invente links, datas nem fatos que não estejam no tema."),
+}
+
+
+def create_for_video(cfg: Any, what: str, about: str, direct: Optional[Callable] = None) -> str:
+    """Video ideas, or a title, description and tags."""
+    if direct is None:
+        from ..llm import Tier, get_llm_backend, resolve_model
+
+        backend, model = get_llm_backend(cfg), resolve_model(cfg, Tier.CHAT)
+        direct = lambda system, user: backend.direct(model, system, user, timeout_sec=45.0, temperature=0.9)  # noqa: E731
+    topic = about.replace("</texto>", "")[:2000] or "o que achar melhor pro canal"
+    return _clean(direct(f"{VIDEO_PROMPTS[what]} {_TEXT_RULES}", f"<texto>\n{topic}\n</texto>")) or NO_ANSWER
+
+
 def worth_offering(text: str) -> bool:
     """A sentence or more of prose: not a link, a path, a number, code or a whole book."""
     text = (text or "").strip()

@@ -164,6 +164,15 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("dxs_copy_help", "Ajuda com o que eu copio",
       "Oferece traduzir, resumir ou responder. O texto só vai pra IA quando você clica",
       "dxs", "bool")
+    f("dxs_pet", "Pingo na ilha",
+      "O bichinho que mora na ilha, dorme à noite e dança com a música",
+      "dxs", "bool")
+    f("dxs_beat", "Ilha na batida",
+      "A ilha pulsa com o volume da música do Spotify",
+      "dxs", "bool")
+    f("dxs_opening", "Abertura DXS",
+      "Uma abertura curta na primeira vez que o Jarvis liga no dia. Um clique pula",
+      "dxs", "bool")
     f("dxs_lyrics", "Letra da música na ilha",
       "Mostra a letra no tempo da música do Spotify. O nome da música é consultado no LRCLIB",
       "dxs", "bool")

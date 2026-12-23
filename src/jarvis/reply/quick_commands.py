@@ -226,9 +226,30 @@ def original_words(text: str, normalised_tail: str) -> str:
     return " ".join(tail)
 
 
+_SPOTIFY_LINK = re.compile(r"(?:https?://open\.spotify\.com/(?:intl-[a-z-]+/)?|spotify:)(track|album|playlist|artist)[/:]([A-Za-z0-9]{10,40})\S*")
+
+
+def parse_spotify_link(text: str) -> Optional[str]:
+    """The ``spotify:`` address of a link sent on its own or with a few words around it."""
+    found = _SPOTIFY_LINK.search(text or "")
+    if not found or len(_SPOTIFY_LINK.sub(" ", text).split()) > 7:
+        return None
+    return f"spotify:{found.group(1)}:{found.group(2)}"
+
+
+def count_song(hit, cfg) -> None:
+    """One more song for the trophies and the monthly look back."""
+    from ..dxs import count
+
+    count("musicas", name=hit.subtitle.split(",")[0].strip() if hit.kind == "track" else "", cfg=cfg)
+
+
 def try_quick_command(text: str, cfg, *, backend=None,
-                      client_factory: Optional[Callable] = None) -> Optional[str]:
-    """Run a recognised command; returns the reply, or None to use the LLM."""
+                      client_factory: Optional[Callable] = None, in_routine: bool = False) -> Optional[str]:
+    """Run a recognised command; returns the reply, or None to use the LLM.
+
+    A step of a routine never starts another routine.
+    """
     from .quick_life import parse_life, run_life
 
     request = parse_life(text)
@@ -237,6 +258,14 @@ def try_quick_command(text: str, cfg, *, backend=None,
         from ..utils.windows_pc import get_pc_backend
 
         return run_life(request, cfg, backend or get_pc_backend(), tell_island, save_choice)
+    from .quick_tools import parse_tool, run_tool
+
+    tool = parse_tool(text)
+    if tool is not None and not (tool[0] == "routine" and in_routine):
+        from ..dxs import save_choice, tell_island
+
+        return run_tool(tool, tell_island, save_choice, lambda step: try_quick_command(
+            step, cfg, backend=backend, client_factory=client_factory, in_routine=True))
     close = parse_close(text)
     if close is not None:
         from ..utils.windows_pc import PcControlError, get_pc_backend
@@ -255,7 +284,8 @@ def try_quick_command(text: str, cfg, *, backend=None,
         if closed:
             return f"Fechei a aba “{closed.rsplit(' - ', 1)[0]}”."
         return f"Não achei nenhuma aba de {query} aberta." if query else "Não achei aba pra fechar."
-    web = parse_web(text)
+    link = parse_spotify_link(text)
+    web = parse_web(text) if link is None else None
     if web is not None:
         from ..utils.web_open import open_target
         from ..utils.windows_pc import get_pc_backend
@@ -265,7 +295,7 @@ def try_quick_command(text: str, cfg, *, backend=None,
         pc = backend or get_pc_backend()
         ok, message = open_target(kind, query, browser, pc.open_url)
         return message if ok else "Não consegui abrir o navegador."
-    parsed = parse_command(text)
+    parsed = ("play", link, "link") if link else parse_command(text)
     if parsed is None:
         return None
     action, query, kind = parsed
@@ -311,11 +341,15 @@ def try_quick_command(text: str, cfg, *, backend=None,
             if kind == "liked":
                 return ("Pra tocar suas curtidas, conecte o Spotify: "
                         "botão direito na barra > Conectar Spotify.")
+            if kind == "link":
+                backend.open_uri(query)
+                return "Abri no Spotify. Pra eu dar play direto, conecte o Spotify nas Configurações."
             backend.open_uri(f"spotify:search:{quote(query)}")
             return ("Abri a busca no Spotify. Pra eu tocar direto, conecte o Spotify: "
                     "botão direito na barra > Conectar Spotify.")
         hit = client.play_query(query, kind, open_app=lambda: backend.open_uri("spotify:"))
         print(f"  🎵 Tocando: {hit.label}", flush=True)
+        count_song(hit, cfg)
         return f"Tocando {hit.label}."
     except SpotifyAuthError as exc:
         return f"{exc} Botão direito na barra > Conectar Spotify."

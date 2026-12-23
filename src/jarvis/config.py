@@ -324,6 +324,9 @@ class Settings:
     dxs_leave_time: str
     dxs_copy_help: bool
     dxs_lyrics: bool
+    dxs_pet: bool
+    dxs_beat: bool
+    dxs_opening: bool
 
 
 
@@ -778,6 +781,9 @@ def get_default_config() -> Dict[str, Any]:
         "dxs_leave_time": "17:15",  # When the work day ends, for the rain notice (empty: never)
         "dxs_copy_help": True,  # Offer to translate, summarise or answer a copied text
         "dxs_lyrics": True,  # Synced lyrics in the island while Spotify plays
+        "dxs_pet": True,  # Pingo, the little creature that lives in the island
+        "dxs_beat": True,  # The island follows how loud the music is
+        "dxs_opening": True,  # The DXS opening, on the first start of the day
     }
 
 
@@ -1161,4 +1167,7 @@ def load_settings() -> Settings:
         dxs_leave_time=str(merged.get("dxs_leave_time", "") or "").strip()[:8],
         dxs_copy_help=bool(merged.get("dxs_copy_help", True)),
         dxs_lyrics=bool(merged.get("dxs_lyrics", True)),
+        dxs_pet=bool(merged.get("dxs_pet", True)),
+        dxs_beat=bool(merged.get("dxs_beat", True)),
+        dxs_opening=bool(merged.get("dxs_opening", True)),
     )

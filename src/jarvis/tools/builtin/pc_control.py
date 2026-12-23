@@ -130,6 +130,9 @@ class MediaControlTool(Tool):
         except Exception as exc:  # network
             debug_log(f"spotify play failed: {type(exc).__name__}", "tools")
             return _fail("Could not reach Spotify. Check the internet connection.")
+        from ...reply.quick_commands import count_song
+
+        count_song(hit, context.cfg)
         context.user_print(f"🎵 Tocando: {hit.label}")
         return ToolExecutionResult(success=True, reply_text=f"Now playing on Spotify: {hit.label} ({hit.kind}).")
 

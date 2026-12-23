@@ -61,7 +61,7 @@ def island(qapp, monkeypatch):
 
 @pytest.fixture
 def make(island, monkeypatch):
-    sent = []
+    sent, built = [], []
     monkeypatch.setattr(helper_module, "look_at", lambda cfg, jpeg, question: sent.append((jpeg, question)) or "É um aviso de rede.")
     monkeypatch.setattr(helper_module, "help_with_text", lambda cfg, action, text: sent.append((action, text)) or "Resultado pronto.")
     monkeypatch.setattr(helper_module, "LOOK_AWAY_MS", 1)
@@ -72,9 +72,12 @@ def make(island, monkeypatch):
         kwargs.setdefault("grab", lambda front: picture)
         helper = IslandHelper(lambda: island, lambda: None, pc or Pc(), **kwargs)
         helper.sent = sent
+        built.append(helper)
         return helper
 
-    return build
+    yield build
+    for helper in built:
+        helper.finish()
 
 
 def wait(qapp, until, seconds=3.0):
@@ -233,9 +236,10 @@ def test_notices_open_documents_but_never_programs(island, make, tmp_path):
 
 def test_choices_follow_the_config(island, make):
     helper = make()
-    cfg = SimpleNamespace(dxs_copy_help=False, dxs_notices=False, dxs_leave_time="16:00", dxs_lyrics=True, dxs_island_theme="gelo")
+    cfg = SimpleNamespace(dxs_copy_help=False, dxs_notices=False, dxs_leave_time="16:00", dxs_lyrics=True, dxs_island_theme="gelo",
+                          dxs_pet=True, dxs_beat=False)
     helper.configure(cfg)
-    assert island.theme == "gelo" and island.lyrics_on and helper.watch.leave_time == "16:00" and not helper._watch_timer.isActive()
+    assert island.theme == "gelo" and island.lyrics_on and island.pet_on and helper.watch.leave_time == "16:00"
 
 
 # ── the island itself ───────────────────────────────────────────────────

@@ -28,6 +28,8 @@ from ..utils.audio_lock import portaudio_lock
 # Default voice model for automatic download
 # pt_BR-faber-medium: Brazilian Portuguese male voice, ~60MB (DXS default)
 PIPER_DEFAULT_VOICE = "pt_BR-faber-medium"
+# personality -> (pace, variation of the tone, variation of the rhythm), over the chosen voice
+MANNERS = {"zoeiro": (0.92, 1.3, 1.15), "serio": (1.05, 0.7, 0.85)}
 PIPER_PREPARED_LIMIT = 4
 LEVELS_PER_SECOND = 25
 _PIPER_DOWNLOAD_MAX_RETRIES = 4
@@ -888,6 +890,7 @@ class PiperTTS(_QueuedSpeech):
         self.noise_scale = noise_scale
         self.noise_w = noise_w
         self.sentence_silence = sentence_silence
+        self.manner = (1.0, 1.0, 1.0)
 
         super().__init__()
 
@@ -906,6 +909,14 @@ class PiperTTS(_QueuedSpeech):
         self._synthesis_lock = threading.Lock()
         self._prepared: "OrderedDict[str, object]" = OrderedDict()
         self.last_levels: list = []
+
+    def set_manner(self, personality: str) -> None:
+        """Speak like the chosen personality: livelier for the joker, steadier for the serious one."""
+        manner = MANNERS.get(personality, (1.0, 1.0, 1.0))
+        if manner != self.manner:
+            with self._synthesis_lock:
+                self.manner = manner
+                self._prepared.clear()
 
     def set_voice(self, model_path: Optional[str], length_scale: float) -> None:
         """Change the voice or the pace; the next sentence loads the new model."""
@@ -952,9 +963,9 @@ class PiperTTS(_QueuedSpeech):
                 text = speakable_pt(text)
             syn_config = SynthesisConfig(
                 speaker_id=self.speaker,
-                length_scale=self.length_scale,
-                noise_scale=self.noise_scale,
-                noise_w_scale=self.noise_w,
+                length_scale=self.length_scale * self.manner[0],
+                noise_scale=self.noise_scale * self.manner[1],
+                noise_w_scale=self.noise_w * self.manner[2],
             )
             pause = np.zeros(int(self.sentence_silence * self._sample_rate), dtype=np.int16)
             pieces = []

@@ -44,7 +44,7 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 
 - **Enxerga a tela**: "que erro é esse?", "o que tá escrito na tela?". Ele mostra a janela que vai olhar e só manda pra IA quando você clica em **Pode olhar**. Janela do sistema da empresa ele não captura.
 - **Cenas**: "modo jogo" (abre Discord e Steam, baixa a música, ilha neon, sem avisos), "modo foco" (fecha o Discord e te chama em 50 minutos), "vou dormir" (pausa a música e pergunta se desliga o PC), "modo normal" volta tudo.
-- **Temas da ilha**: "tema neon", "tema gelo", "tema lava", "tema natal", "tema padrão". No automático, a ilha se veste de Natal em dezembro.
+- **Temas da ilha**: "tema neon", "tema gelo", "tema lava", "tema natal", "tema halloween", "tema carnaval", "tema copa", "tema clima" (muda com o tempo lá fora) e "tema padrão". No automático, a ilha se veste sozinha no Natal, Halloween e Carnaval.
 - **Jeito de falar**: "modo zoeiro", "modo sério", "modo mordomo".
 - **Janelas**: "Chrome na esquerda e Spotify na direita", "maximiza o Excel", "minimiza tudo".
 - **Arquivos**: "cadê a planilha que mexi ontem?", "abre a planilha de cadastros", "acha o pdf do contrato". Procura pelo nome e pela data, só no seu PC.
@@ -52,6 +52,16 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 - **Letra da música**: com o Spotify conectado, a letra aparece na gota da música, no tempo certo. Vem do LRCLIB, então nem toda música tem.
 - **Avisos sozinho**: placa de vídeo quente, memória ou disco no limite, chuva na sua hora de sair e download pronto.
 - **Ditado**: segure **Ctrl + Win**, fale e solte. O texto sai onde estiver o cursor, em qualquer programa. Precisa de microfone.
+
+- **Rotinas suas**: "quando eu falar cheguei, abre o Spotify, abre o Discord e toca minhas curtidas". Depois é só falar "cheguei". "Minhas rotinas" mostra todas e "esquece a rotina cheguei" apaga.
+- **Contas**: "quanto é 15% de 380", "50 dólares em reais", "10 km em milhas".
+- **Anotações**: "anota aí: comprar cabo HDMI", "anota essa ideia: …", "o que eu anotei sobre cabo?", "minhas ideias".
+- **Pro canal**: "me dá ideias de vídeo sobre ETS2", "faz título, descrição e tags pro vídeo sobre…".
+- **PC**: "por que o PC tá lento?", "faz uma faxina", "qual a senha do Wi-Fi?", "qual meu IP".
+- **Da tela**: "pega cor" copia o código da cor onde você clicar, "copia o texto da tela" lê o pedaço que você marcar, tudo no seu PC.
+- **Jogos e conquistas**: "quanto joguei essa semana?", "minhas conquistas", "minha retrospectiva".
+- **Pingo**: o bichinho da ilha. Dorme à noite, dança com a música e pula quando você clica nele. "Esconde o Pingo" tira ele.
+- **Abertura DXS**: toca na primeira vez que o Jarvis liga no dia. Um clique pula. "Mostra a abertura" repete.
 
 Tudo isso liga e desliga em **Configurações**, no painel.
 

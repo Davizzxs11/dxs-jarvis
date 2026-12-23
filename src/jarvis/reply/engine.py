@@ -1051,6 +1051,11 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
     redacted = redact(text)
 
     # DXS edition: short music commands run on the PC without the LLM.
+    from ..dxs import count
+    count("pedidos", cfg=cfg)
+    if hasattr(tts, "set_manner"):
+        from ..dxs import current_personality
+        tts.set_manner(current_personality())
     from .quick_commands import try_quick_command
     try:
         quick_reply = try_quick_command(text, cfg)
@@ -1067,7 +1072,8 @@ def run_reply_engine(db: "Database", cfg, tts: Optional[Any],
         if not quiet:
             from ..dxs import announce_reply
             announce_reply(redacted, quick_reply)
-        if dialogue_memory is not None:
+        from .quick_tools import stays_here
+        if dialogue_memory is not None and not stays_here(text):
             try:
                 dialogue_memory.add_message("user", redacted)
                 dialogue_memory.add_message("assistant", quick_reply)

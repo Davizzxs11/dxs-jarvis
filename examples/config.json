@@ -144,5 +144,8 @@
   "dxs_notices": true,
   "dxs_leave_time": "17:15",
   "dxs_copy_help": true,
-  "dxs_lyrics": true
+  "dxs_lyrics": true,
+  "dxs_pet": true,
+  "dxs_beat": true,
+  "dxs_opening": true
 }

@@ -29,6 +29,7 @@ _SCENES = (
 
 # ── theme and manner ────────────────────────────────────────────────────
 _THEME_NAMES = {"neon": "neon", "gelo": "gelo", "lava": "lava", "fogo": "lava", "natal": "natal", "natalino": "natal",
+                "halloween": "halloween", "bruxas": "halloween", "carnaval": "carnaval", "copa": "copa", "brasil": "copa", "clima": "clima", "tempo": "clima",
                 "padrao": "padrao", "normal": "padrao", "automatico": "auto"}
 _THEME = re.compile(rf"(?:.*\s)?(?:tema|ilha)\b.*?\b({'|'.join(_THEME_NAMES)})")
 _THEME_START = re.compile(r"(?:muda|mude|mudar|troca|troque|trocar|coloca|coloque|bota|bote|poe|ponha|deixa|deixe|quero|usa|use|ativa|liga)\b|tema\b|ilha\b")

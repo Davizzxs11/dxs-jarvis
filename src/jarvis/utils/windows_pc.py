@@ -23,7 +23,7 @@ import time
 import unicodedata
 import webbrowser
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from ..debug import debug_log
 
@@ -139,6 +139,18 @@ class PcBackend:
 
     def front_window(self) -> Optional[FrontWindow]:
         return None
+
+    def foreground_program(self) -> str:
+        """Path of the program in front, "" when unknown."""
+        return ""
+
+    def sound_meter(self, app: str) -> Callable[[], Optional[float]]:
+        """A function that tells how loud the program sounds now, 0 to 1. Call both on the same thread."""
+        return lambda: None
+
+    def recycle(self, paths: List[str]) -> int:
+        """Send files to the recycle bin; returns how many are gone."""
+        return 0
 
     def power_off(self, seconds: int) -> bool:
         """Turn the PC off after ``seconds``."""
@@ -545,6 +557,52 @@ class WindowsPcBackend(PcBackend):
             if not ctypes.windll.user32.IsIconic(hwnd) and right - left > 220 and bottom - top > 140:
                 return FrontWindow(title, left, top, right, bottom)
         return None
+
+    def foreground_program(self) -> str:
+        import ctypes
+        from ctypes import wintypes
+
+        import psutil
+
+        pid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(ctypes.windll.user32.GetForegroundWindow()), ctypes.byref(pid))
+        try:
+            return psutil.Process(pid.value).exe() if pid.value else ""
+        except (psutil.Error, OSError):
+            return ""
+
+    def sound_meter(self, app: str) -> Callable[[], Optional[float]]:
+        import comtypes
+        from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+
+        comtypes.CoInitialize()
+        stem, found = resolve_app_stem(app), {"meters": [], "at": -10.0}
+
+        def level() -> Optional[float]:
+            now = time.monotonic()
+            if now - found["at"] > 4.0:  # a program opens and closes its sound as it likes
+                found["at"] = now
+                found["meters"] = [s._ctl.QueryInterface(IAudioMeterInformation) for s in AudioUtilities.GetAllSessions()
+                                   if s.Process is not None and stem in normalise_name(s.Process.name())]
+            return max((float(meter.GetPeakValue()) for meter in found["meters"]), default=None)
+
+        return level
+
+    def recycle(self, paths: List[str]) -> int:
+        import ctypes
+        from ctypes import wintypes
+
+        class FileOperation(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                        ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p),
+                        ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+        before = [path for path in paths if os.path.isfile(path)]
+        for path in before:  # delete, undoable, no questions, but warn when a file is too big for the bin
+            names = ctypes.create_unicode_buffer(path + "\0")
+            job = FileOperation(None, 3, ctypes.cast(names, wintypes.LPCWSTR), None, 0x0040 | 0x0010 | 0x0004 | 0x4000, False, None, None)
+            ctypes.windll.shell32.SHFileOperationW(ctypes.byref(job))
+        return sum(not os.path.exists(path) for path in before)
 
     @staticmethod
     def _shutdown(*args: str) -> bool:

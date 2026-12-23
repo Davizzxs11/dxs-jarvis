@@ -569,11 +569,11 @@ def equaliser_levels(t: float, bars: int = 4) -> List[float]:
     return levels
 
 
-def equaliser(p: QPainter, rect: QRectF, t: float, colours: Sequence[QColor], bars: int = 4) -> None:
+def equaliser(p: QPainter, rect: QRectF, t: float, colours: Sequence[QColor], bars: int = 4, gain: float = 1.0) -> None:
     gap = rect.width() / (bars * 2 - 1)
     p.setPen(Qt.PenStyle.NoPen)
     for i, level in enumerate(equaliser_levels(t, bars)):
-        h = max(gap, rect.height() * level)
+        h = max(gap, min(rect.height(), rect.height() * level * gain))
         p.setBrush(blend(colours[0], colours[1 % len(colours)], i / max(1, bars - 1)).lighter(118))
         p.drawRoundedRect(QRectF(rect.left() + i * 2 * gap, rect.center().y() - h / 2, gap, h), gap / 2, gap / 2)
 

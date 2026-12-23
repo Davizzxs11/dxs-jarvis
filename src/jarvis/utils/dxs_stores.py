@@ -137,6 +137,8 @@ class TaskStore(_JsonList):
                     task.done = bool(done)
                     task.done_at = _now_iso() if done else ""
                     self._write(items)
+                    if done:
+                        self._count_done()
                     return True
         return False
 
@@ -148,8 +150,16 @@ class TaskStore(_JsonList):
                     task.done = not task.done
                     task.done_at = _now_iso() if task.done else ""
                     self._write(items)
+                    if task.done:
+                        self._count_done()
                     return task.done
         return False
+
+    def _count_done(self) -> None:
+        """One more for the trophies, next to the tasks."""
+        from .life_log import LifeLog
+
+        LifeLog(self.path.parent / "vida.json").add("tarefas")
 
     def remove(self, task_id: str) -> bool:
         with self._lock:
@@ -168,6 +178,50 @@ class TaskStore(_JsonList):
             if removed:
                 self._write(keep)
         return removed
+
+
+# ── notes and ideas ─────────────────────────────────────────────────────
+@dataclass
+class Note:
+    id: str
+    text: str
+    kind: str = "nota"          # nota, ideia
+    created: str = field(default_factory=_now_iso)
+
+
+class NoteStore(_JsonList):
+    def __init__(self, path: Optional[Path] = None):
+        super().__init__(Path(path) if path else data_dir() / "anotacoes.json")
+
+    def all(self, kind: str = "") -> List[Note]:
+        """Newest first."""
+        with self._lock:
+            raw = self._read_raw()
+        notes = []
+        for entry in raw:
+            try:
+                notes.append(Note(**entry))
+            except TypeError:
+                continue
+        return [n for n in reversed(notes) if not kind or n.kind == kind]
+
+    def add(self, text: str, kind: str = "nota") -> Note:
+        note = Note(uuid.uuid4().hex[:8], text.strip()[:4000], kind)
+        with self._lock:
+            self._write_raw(self._read_raw() + [asdict(note)])
+        return note
+
+    def find(self, query: str, kind: str = "") -> List[Note]:
+        """Notes with every word of the query, newest first."""
+        words = _fold(query).split()
+        return [n for n in self.all(kind) if all(word in _fold(n.text) for word in words)]
+
+    def remove(self, note_id: str) -> bool:
+        with self._lock:
+            raw = self._read_raw()
+            kept = [entry for entry in raw if entry.get("id") != note_id]
+            self._write_raw(kept)
+        return len(kept) < len(raw)
 
 
 # ── clipboard history ───────────────────────────────────────────────────

@@ -196,7 +196,18 @@ class SpotifyClient:
             raise SpotifyError(f"A busca no Spotify falhou ({_reason(resp)}).")
         items = (resp.json().get(f"{kind}s") or {}).get("items") or []
         hits = [_hit(kind, i) for i in items if isinstance(i, dict) and i.get("uri")]
-        return best_hit(query, hits)
+        best = best_hit(query, hits)
+        if kind == "track" and (best is None or unexplained(query, best)):  # a word was ignored: maybe the artist
+            for artist, title in artist_splits(query):
+                resp = self._call("GET", "/search", params={"q": f"track:{title} artist:{artist}", "type": "track", "limit": 5})
+                if resp.status_code != 200:
+                    break
+                found = (resp.json().get("tracks") or {}).get("items") or []
+                hits += [_hit("track", i) for i in found if isinstance(i, dict) and i.get("uri")]
+                best = best_hit(query, hits)
+                if best is not None and not unexplained(query, best):
+                    break
+        return best
 
     # the user's own library
     def _require_library(self) -> None:
@@ -307,7 +318,17 @@ class SpotifyClient:
             raise SpotifyError("NO_DEVICE")
         raise SpotifyError(f"O Spotify não deu play ({_reason(resp)}).")
 
+    def by_link(self, uri: str) -> SearchHit:
+        """What a ``spotify:kind:id`` address points to. Its name is a courtesy: some lists do not tell it."""
+        _, kind, code = uri.split(":")
+        resp = self._call("GET", f"/{kind}s/{code}")
+        if resp.status_code == 200 and isinstance(resp.json(), dict) and resp.json().get("name"):
+            return _hit(kind, {**resp.json(), "uri": uri})
+        return SearchHit(kind, uri, {"track": "a música", "album": "o álbum", "playlist": "a playlist", "artist": "o artista"}[kind] + " do link", "")
+
     def resolve(self, query: str, kind: str) -> SearchHit:
+        if kind == "link":
+            return self.by_link(query)
         if kind == "liked":
             self._require_library()
             return SearchHit("liked", LIKED_URI, "suas Músicas Curtidas", "")
@@ -416,7 +437,28 @@ def score_hit(query: str, hit: SearchHit) -> float:
             score += 20  # the version the user asked for
     elif any(word in name for word in _VERSION_WORDS):
         score -= 25  # remixes and covers only when asked for
+    if hit.kind == "track":
+        score -= 14 * min(2, len(unexplained(query, hit)))
     return score
+
+
+_SMALL_WORDS = {"de", "da", "do", "das", "dos", "e", "a", "o", "as", "os", "com", "no", "na", "em", "um", "uma", "the", "of", "feat", "ft", "musica"}
+
+
+def unexplained(query: str, hit: SearchHit) -> List[str]:
+    """Words the user said that are in neither the title nor the artists."""
+    from rapidfuzz import fuzz
+
+    there = f"{_plain(hit.name)} {_plain(hit.subtitle)}".split()
+    return [word for word in _plain(query).split()
+            if len(word) > 1 and word not in _SMALL_WORDS and not any(fuzz.ratio(word, other) >= 78 for other in there)]
+
+
+def artist_splits(query: str) -> List[tuple]:
+    """(artist, title) guesses for "teto tudo azul": the artist first or last, one or two words."""
+    words = _plain(query).split()
+    splits = [(words[:1], words[1:]), (words[-1:], words[:-1]), (words[:2], words[2:]), (words[-2:], words[:-2])]
+    return [(" ".join(a), " ".join(t)) for a, t in splits if a and t][:4]
 
 
 def best_hit(query: str, hits: List[SearchHit]) -> Optional[SearchHit]:

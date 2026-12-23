@@ -330,6 +330,15 @@ requests do not supply this event.
 - **Output**: plain text shown in the island with a copy button. Never persisted.
 - **Limits**: one call, 40s timeout. A failure shows a short message.
 
+## 15e. Island: help for the channel (on demand)
+
+- **File**: [src/jarvis/utils/island_ai.py](src/jarvis/utils/island_ai.py), `create_for_video()`.
+- **Trigger**: the user asks for video ideas, or for a title, description and tags.
+- **Model / gating**: `Tier.CHAT` through `get_llm_backend`. Off the UI thread.
+- **Inputs**: one of `VIDEO_PROMPTS` plus the topic, fenced in `<texto>`, capped at 2000 characters. No memory or dialogue.
+- **Output**: plain text shown in the island; kept in the local ideas only when the user presses Guardar.
+- **Limits**: one call, 45s timeout, temperature 0.9.
+
 ---
 
 ## Frequency / Size Summary
@@ -355,6 +364,7 @@ requests do not supply this event.
 | 14 | Tool-specific | per-tool | n/a | LARGE |
 | 15c | Look at the screen | 0 (on demand) | user click | image-reading model |
 | 15d | Copied text help | 0 (on demand) | user click | LARGE (CHAT tier) |
+| 15e | Video ideas and titles | 0 (on demand) | user request | LARGE (CHAT tier) |
 
 ## Size-aware auto switches
 

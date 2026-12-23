@@ -26,6 +26,7 @@ from jarvis.utils.watchful import Notice, Watch
 from desktop_app import island_art as art
 from desktop_app.dxs_ui import start_painting
 from desktop_app.island_art import alpha
+from desktop_app.island_tools import IslandTools
 from desktop_app.notch import Tip, elide
 from desktop_app.order_sheet import WIDTH, OrderSheet
 
@@ -76,7 +77,7 @@ class HelperSheet(OrderSheet):
         self._add_buttons(column, "Pode olhar")
         self._finish()
 
-    def show_text(self, title: str, subtitle: str, text: str, icon: str, tones: tuple) -> None:
+    def show_text(self, title: str, subtitle: str, text: str, icon: str, tones: tuple, second: str = "") -> None:
         column = self._start(title, subtitle, icon, tones)
         label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.PlainText)
@@ -91,7 +92,7 @@ class HelperSheet(OrderSheet):
         column.addWidget(area)
         label.ensurePolished()  # inside the sheet it has its real font
         area.setFixedHeight(min(label.heightForWidth(WIDTH - 56) + 8, 250))
-        self._add_buttons(column, "Copiar", close="Fechar")
+        self._add_buttons(column, "Copiar", second, close="Fechar")
         self._finish()
 
 
@@ -160,6 +161,8 @@ class IslandHelper(QObject):
         self._turn = 0                           # answers of a closed sheet are dropped
         self._on_confirm: Optional[Callable[[dict], None]] = None
         self._on_pick: Optional[Callable[[int], None]] = None
+        self._on_second: Optional[Callable[[], None]] = None
+        self.tools = IslandTools(self)
         self._question, self._last_copy = "", ""
         self._ticks = 0
         self._away = QTimer(self)                # both go away with the helper
@@ -181,13 +184,35 @@ class IslandHelper(QObject):
         if notch is not None:
             notch.lyrics_on = bool(cfg.dxs_lyrics)
             notch.set_theme(cfg.dxs_island_theme)
-        self._watch_timer.start() if self.notices else self._watch_timer.stop()
+            notch.pet_on, notch.beat_on = bool(cfg.dxs_pet), bool(cfg.dxs_beat)
+        if not self._watch_timer.isActive():
+            self._watch_timer.start()
 
     def _run(self, work: Callable[[], Any], then: Callable[[Any], None]) -> None:
         job = _Job(work)
         self._jobs = [old for old in self._jobs if old.isRunning()] + [job]
-        job.done.connect(then)
+        job.done.connect(lambda result: self._safely(then, result))
         job.start()
+
+    def finish(self) -> None:
+        """Before the app ends: no worker may outlive its owner."""
+        self._watch_timer.stop()
+        for job in self._jobs:
+            job.wait(2000)
+
+    def _safely(self, action: Optional[Callable[..., Any]], *args) -> None:
+        """Run what a click or a result asks for. A failure is told and never ends the app."""
+        if action is None:
+            return
+        try:
+            action(*args)
+        except Exception as exc:
+            debug_log(f"island action failed ({type(exc).__name__}: {exc})", "desktop")
+            try:
+                self.close()
+                self._say("Deu ruim aqui nessa. Tenta de novo.")
+            except RuntimeError:
+                pass  # the island itself is gone
 
     def _open(self) -> Optional[HelperSheet]:
         """The sheet, ready to be filled. None while a work order is being handled."""
@@ -199,22 +224,31 @@ class IslandHelper(QObject):
             return None
         if self._sheet is None:
             self._sheet = HelperSheet(notch.accent.name())
-            self._sheet.confirmed.connect(lambda fields: self._on_confirm and self._on_confirm(fields))
-            self._sheet.picked.connect(lambda row: self._on_pick and self._on_pick(row))
+            self._sheet.confirmed.connect(lambda fields: self._safely(self._on_confirm, fields))
+            self._sheet.second.connect(lambda: self._safely(self._on_second))
+            self._sheet.picked.connect(lambda row: self._safely(self._on_pick, row))
             self._sheet.dismissed.connect(self.close)
         self._turn += 1
         return self._sheet
 
     def close(self) -> None:
         self._turn += 1
-        self._on_confirm = self._on_pick = None
+        self._on_confirm = self._on_pick = self._on_second = None
         if self.notch() is not None:
             self.notch().close_sheet()
 
     def handle(self, request: dict) -> None:
         """A request that came from the conversation (see ``jarvis.dxs.tell_island``)."""
+        self._safely(self._handle, request)
+
+    def _handle(self, request: dict) -> None:
         action = request.get("action")
-        if action == "look":
+        tool = self.tools.handles(str(action))
+        if tool is not None:
+            tool(request)
+        elif action == "choices":
+            self.configure(self.settings())
+        elif action == "look":
             self.look(str(request.get("question") or ""))
         elif action == "files":
             self.show_files(request.get("files") or [])
@@ -334,6 +368,7 @@ class IslandHelper(QObject):
         if notch is None:
             return
         notch.set_scene_theme(scene.theme)
+        notch.pet_quiet = name == "dormir"
         if name == "dormir":
             notch.show_tip(Tip("night", "Quer que eu desligue o PC?", "Salva o que estiver aberto antes.", "power", NIGHT,
                                (("desligar", "Desligar"), ("ligado", "Deixa ligado")), self._night, 20.0))
@@ -349,6 +384,9 @@ class IslandHelper(QObject):
 
     # ── on his own ───────────────────────────────────────────────────
     def _look_around(self) -> None:
+        self._safely(self._watch_once)
+
+    def _watch_once(self) -> None:
         if self.watch is None or any(job.isRunning() and job.objectName() == "watch" for job in self._jobs):
             return
         notch, watch = self.notch(), self.watch
@@ -356,9 +394,13 @@ class IslandHelper(QObject):
         full = self._ticks % STATS_EVERY == 0
         self._ticks += 1
 
+        self.tools.announce_trophies()
+
         def work() -> List[Notice]:
-            found = watch.new_downloads()
             if full:
+                self.tools.count_play()
+            found = watch.new_downloads()
+            if full and self.notices:
                 from jarvis.utils.dxs_stores import pc_stats
 
                 found += watch.check(datetime.now(), pc_stats(), weather)
@@ -379,6 +421,10 @@ class IslandHelper(QObject):
                 safe = not folder and not notice.path.lower().endswith(RUNS_CODE)
                 buttons = ((("abrir", "Abrir"),) if safe else ()) + (("pasta", "Ver na pasta"),)
             notch.show_tip(Tip(notice.kind, notice.title, notice.text, icon, tones, buttons, lambda key, n=notice: self._act_on(key, n)))
+
+    @staticmethod
+    def show_in_folder(path: Path) -> None:
+        show_in_folder(path)
 
     def _act_on(self, key: str, notice: Notice) -> None:
         if key == "pc":

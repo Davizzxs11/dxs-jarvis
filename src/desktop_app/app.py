@@ -1931,6 +1931,10 @@ class JarvisSystemTray:
 
     def cleanup_on_exit(self) -> None:
         """Cleanup when app is exiting."""
+        if getattr(self, "notch_window", None) is not None:
+            self.notch_window.stop_listening_to_music()
+        if getattr(self, "island_helper", None) is not None:
+            self.island_helper.finish()
         desk = getattr(self, "order_desk", None)
         if desk is not None:
             desk.bridge.stop()
@@ -2440,6 +2444,18 @@ class JarvisSystemTray:
                 busy=lambda: bool(getattr(self, "order_desk", None) is not None and self.order_desk.active),
                 log=self._log_panel_exchange, open_page=self.open_dxs_panel)
         self._apply_island_choices()
+        self._maybe_open_with_style()
+
+    def _maybe_open_with_style(self) -> None:
+        """The DXS opening on the first start of the day, never over a full screen."""
+        from datetime import date
+        from jarvis.config import load_settings
+        from jarvis.utils import dxs_stores
+        from jarvis.utils.windows_pc import get_pc_backend
+        from desktop_app.dxs_opening import first_of_the_day
+
+        if load_settings().dxs_opening and not get_pc_backend().foreground_is_fullscreen() and first_of_the_day(dxs_stores.data_dir() / "abertura.txt", date.today()):
+            QTimer.singleShot(1200, self.island_helper.tools.play_opening)
 
     def _apply_island_choices(self) -> None:
         """Theme, lyrics and notices follow the config."""
@@ -2447,6 +2463,11 @@ class JarvisSystemTray:
         helper = getattr(self, "island_helper", None)
         if helper is not None:
             helper.configure(load_settings())
+
+    def _run_island_tool(self, name: str) -> None:
+        """A tool asked for in the panel, which folds away to make room for it."""
+        self.dxs_panel.close_panel()
+        QTimer.singleShot(450, lambda: self.island_helper.handle({"action": name}))
 
     def _on_dxs_island(self, line: str) -> None:
         import json
@@ -2458,7 +2479,7 @@ class JarvisSystemTray:
         helper, panel = getattr(self, "island_helper", None), getattr(self, "dxs_panel", None)
         if helper is None or not isinstance(request, dict):
             return
-        if panel is not None and panel.isVisible() and request.get("action") in ("look", "files"):
+        if panel is not None and panel.isVisible() and request.get("action") not in ("theme", "scene", "choices", "colour", "ocr"):
             panel.close_panel()
             QTimer.singleShot(450, lambda: helper.handle(request))  # the panel folds away first
             return
@@ -2812,6 +2833,7 @@ class JarvisSystemTray:
             weather_changed=lambda: notch() and notch().refresh_weather(),
             connect_orders=self.connect_orders,
             island_changed=self._apply_island_choices,
+            island_tool=self._run_island_tool,
         )
         self.dxs_panel = DxsPanel(hooks, accent=accent, version=version)
         self.dxs_panel.visibility_changed.connect(

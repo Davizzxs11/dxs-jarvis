@@ -29,6 +29,7 @@ from jarvis.utils.briefing import date_spoken
 from jarvis.utils.lyrics import LyricBook, line_at
 from jarvis.utils.scenes import theme_for
 from desktop_app import island_art as art
+from desktop_app import island_pet as pet
 from desktop_app import island_themes as themes
 from desktop_app.dxs_ui import app_tile, arrive, paint_icon
 from desktop_app.island_art import AMBER, INK, Weight, alpha, sans, tight
@@ -65,6 +66,7 @@ FAST_MS, MUSIC_MS, CALM_MS, HIDDEN_MS = 8, 33, 50, 250
 ANNOUNCE_SECONDS = 4.5       # a new song shows its name for a moment
 SNOOZE_MINUTES = 10
 TIP_SECONDS = 12.0
+PET_W = 34                   # room for Pingo at the end of the bar
 LYRIC_W = 290                # the widest a line gets before it wraps
 
 # name, label, icon, colours of its tile
@@ -173,6 +175,38 @@ class Tip:
 
 
 # ── background workers ──────────────────────────────────────────────────
+
+class _BeatWorker(QThread):
+    """Listens to how loud the music program plays, and leaves the pulse in ``value``."""
+
+    STEP = 0.033
+
+    def __init__(self):
+        super().__init__()
+        self.value, self._stop = 0.0, False
+        self.heard = False           # there is a real sound to follow
+
+    def stop(self) -> None:
+        self._stop = True
+
+    def run(self):
+        from jarvis.utils.windows_pc import get_pc_backend
+
+        average = 0.0
+        try:
+            level = get_pc_backend().sound_meter("spotify")
+            while not self._stop:
+                now = level()
+                self.heard = now is not None
+                now = now or 0.0
+                average += (now - average) * 0.06
+                push = max(0.0, now - average * 0.92) / max(0.08, average * 0.55)  # louder than the song has been
+                self.value = max(min(1.0, push), self.value * 0.8)
+                _time.sleep(self.STEP)
+        except Exception as exc:
+            debug_log(f"beat unavailable ({type(exc).__name__})", "desktop")
+        self.value, self.heard = 0.0, False
+
 
 class _LyricWorker(QThread):
     """Fetch the lyrics of one song into the book."""
@@ -427,6 +461,11 @@ class NotchWindow(QWidget):
         self._lyric_worker: Optional[_LyricWorker] = None
         self._lyric_asked: Dict[tuple, float] = {}
         self._tips: List[Tip] = []
+        self.pet_on = self.beat_on = False   # the app turns them on too
+        self.pet_quiet = False               # a scene put him to sleep
+        self._joy = 0.0
+        self._beat = 0.0
+        self._beat_worker: Optional[_BeatWorker] = None
 
         self._pc_worker: Optional[_PcPollWorker] = None
         self._spotify_worker: Optional[_SpotifyNowWorker] = None
@@ -497,7 +536,12 @@ class NotchWindow(QWidget):
 
     @property
     def theme(self) -> str:
-        return self._scene_theme or theme_for(self._theme_choice, datetime.now())
+        chosen = self._scene_theme or theme_for(self._theme_choice, datetime.now())
+        return themes.weather_look(self._weather) if chosen == "clima" else chosen
+
+    def cheer(self) -> None:
+        """Pingo is happy for a moment."""
+        self._joy = pet.JOY_SECONDS
 
     def open_composer(self, draft: str = "") -> None:
         """Open the island ready to type (global shortcut or a shortcut button)."""
@@ -692,7 +736,7 @@ class NotchWindow(QWidget):
         width = 14 + 24 + 10 + art.clock_width(sans(17, Weight.Bold)) + 16
         if self._weather and self._weather.get("temp") is not None:
             width += 8 + 20 + 5 + art.text_width(self._temperature(), sans(15, Weight.DemiBold))
-        return width
+        return width + (PET_W if self.pet_on else 0)
 
     def _temperature(self) -> str:
         return f"{round(float(self._weather['temp']))}°"
@@ -905,11 +949,16 @@ class NotchWindow(QWidget):
             self._dismiss()
             if self.briefing_fn is not None:
                 self.briefing_fn()
+        elif name == "pet":
+            self.cheer()
         elif name.startswith("tip:"):
             self._hover_blocked = True
             tip = self._tips.pop(0) if self._tips else None
             if tip is not None and tip.act is not None and name != "tip:":
-                tip.act(name[4:])
+                try:
+                    tip.act(name[4:])
+                except Exception as exc:  # a click never ends the app
+                    debug_log(f"tip action failed ({type(exc).__name__}: {exc})", "desktop")
         elif name in ("done", "snooze"):
             if name == "snooze" and self._reminders is not None and self._alert_text:
                 self._reminders.snooze(self._alert_text, SNOOZE_MINUTES)
@@ -993,6 +1042,8 @@ class NotchWindow(QWidget):
         self._reveal = min(1.0, self._reveal + dt * 1.9) if opened else max(0.0, self._reveal - dt * 7)
         active = 1.0 if self._state in _VOICE_STATES + _BUSY_STATES or self._pending else 0.0
         self._energy += (active - self._energy) * (1 - math.exp(-dt * 6))
+        self._joy = max(0.0, self._joy - dt)
+        self._follow_beat()
         self._playing += ((1.0 if self._music_info() else 0.0) - self._playing) * (1 - math.exp(-dt * 5))
         if self._mouse is not None:
             self._track_mouse(self._mouse)  # the island moves under a still mouse
@@ -1003,6 +1054,38 @@ class NotchWindow(QWidget):
         self._place()
         self._layout_input()
         self._layout_sheet()
+
+    def _follow_beat(self) -> None:
+        """The listener runs only while there is a pulse to show."""
+        wanted = self.beat_on and self.isVisible() and self._music_info() is not None
+        running = self._beat_worker is not None and self._beat_worker.isRunning()
+        if wanted and not running:
+            self._beat_worker = _BeatWorker()
+            self._beat_worker.start()
+        elif running and not wanted:
+            self._beat_worker.stop()
+        self._beat = self._beat_worker.value if wanted and running else 0.0
+
+    def stop_listening_to_music(self) -> None:
+        """Before the app ends: the listener must be gone first."""
+        self.beat_on = False
+        if self._beat_worker is not None and self._beat_worker.isRunning():
+            self._beat_worker.stop()
+            self._beat_worker.wait(1500)
+
+    def _pet_mood(self) -> str:
+        return pet.mood(datetime.now(), music=self._music_info() is not None, listening=self._state in _VOICE_STATES,
+                        thinking=self._state in _BUSY_STATES or self._pending is not None, joy=self._joy, quiet=self.pet_quiet, near=self._near)
+
+    def _paint_pet(self, p: QPainter, foot: QPointF, scale: float, t: float) -> None:
+        look = look_y = 0.0
+        if self._mouse is not None:
+            look = max(-1.0, min(1.0, (self._mouse.x() - foot.x()) / 90))
+            look_y = max(-0.6, min(0.9, (self._mouse.y() - foot.y() + 14) / 80))
+        colours = themes.palette(self.theme) or art.companions(self.accent)  # his own colours, whatever plays
+        if self.theme in ("natal", "carnaval"):
+            colours = colours[1:] + colours[:1]
+        pet.paint(p, foot, scale, t, colours, self._pet_mood(), self.theme, self._beat, look, look_y)
 
     def _layout_sheet(self) -> None:
         """The sheet comes in once the glass is almost at its size."""
@@ -1140,7 +1223,7 @@ class NotchWindow(QWidget):
         p.save()
         p.setClipPath(shape)
         opened = self._mix["panel"]
-        light = 0.2 + 0.22 * self._playing + 0.4 * self._energy + 0.12 * opened
+        light = 0.2 + (0.22 + 0.3 * self._beat) * self._playing + 0.4 * self._energy + 0.12 * opened
         art.aurora(p, main, [QColor(AMBER), QColor("#ff7a3d")] if self._mix["alert"] > 0.5 else colours, t, light)
         themes.inside(p, theme, main, t, 1.0 - 0.45 * (1.0 - self._mix["bar"]))
         if self._near and self._mouse is not None:
@@ -1178,7 +1261,7 @@ class NotchWindow(QWidget):
                 cached = self._shadows[name] = (full, art.soft_shadow(size, whole, colour, blur))
             strength = 0.8
             if name == "light":
-                strength = min(0.8, 0.16 + 0.22 * self._playing + 0.4 * self._energy + 0.5 * self._mix["alert"]
+                strength = min(0.9, 0.16 + (0.22 + 0.45 * self._beat) * self._playing + 0.4 * self._energy + 0.5 * self._mix["alert"]
                                + 0.12 * self._mix["panel"])
                 strength *= 0.8 + 0.2 * math.sin(t * (3.4 if self._energy > 0.5 else 1.4))
             p.setOpacity(strength)
@@ -1201,6 +1284,8 @@ class NotchWindow(QWidget):
             p.setFont(sans(15, Weight.DemiBold))
             p.setPen(alpha(INK, 0.82))
             p.drawText(QPointF(x + 33, middle + 5.4), self._temperature())
+        if self.pet_on:
+            self._paint_pet(p, QPointF(rect.center().x() + self._bar_width() / 2 - 27, rect.top() + 34), 1.0, t)
 
     def _paint_drop(self, p: QPainter, rect: QRectF, colours: List[QColor], t: float) -> None:
         info = self._music_info()
@@ -1212,11 +1297,12 @@ class NotchWindow(QWidget):
         p.save()
         p.setOpacity(out)
         p.setClipPath(shape)
-        art.aurora(p, rect, colours, t * 1.4, 0.55)
+        art.aurora(p, rect, colours, t * 1.4, 0.55 + 0.5 * self._beat)
         themes.inside(p, self.theme, rect, t + 40, 0.8)
         if info is not None and amount > 0.01:
             p.setOpacity(amount)
-            cover = QRectF(rect.left() + 6, rect.center().y() - 14, 28, 28)
+            grown = 1.6 * self._beat
+            cover = QRectF(rect.left() + 6, rect.center().y() - 14, 28, 28).adjusted(-grown, -grown, grown, grown)
             self._paint_cover(p, cover, 14, t, spinning=True)
             if info.duration_ms:
                 ring = cover.adjusted(-1.5, -1.5, 1.5, 1.5)
@@ -1236,7 +1322,8 @@ class NotchWindow(QWidget):
                 art.marquee(p, area, sans(14, Weight.Bold), info.title, t, INK)
                 art.marquee(p, area.translated(0, 15), sans(12), info.artist, t, alpha(INK, 0.65))
                 p.setOpacity(amount)
-            art.equaliser(p, QRectF(rect.right() - 31, rect.center().y() - 8, 19, 16), t, colours)
+            art.equaliser(p, QRectF(rect.right() - 31, rect.center().y() - 8, 19, 16), t, colours,
+                          gain=0.45 + 1.0 * self._beat if self._beat_worker is not None and self._beat_worker.heard and self.beat_on else 1.0)
         p.restore()
         p.setOpacity(out)
         art.glass_edge(p, shape, rect)
@@ -1506,6 +1593,9 @@ class NotchWindow(QWidget):
             p.drawText(line, Qt.AlignmentFlag.AlignVCenter, "Nenhum lembrete por agora")
 
         tile = QRectF(area.right() - 226, area.top(), 226, area.height())
+        if self.pet_on:
+            self._hot["pet"] = QRectF(tile.left() - 58, area.top() + 6, 50, 62)
+            self._paint_pet(p, QPointF(tile.left() - 34, area.top() + 60), 1.75, t)
         self._hot["weather"] = tile
         lift = self._lifted("weather")
         shape = art.squircle(tile, 24)

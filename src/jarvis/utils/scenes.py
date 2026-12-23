@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional, Tuple
 
-# key -> name shown. "auto" is the plain island, dressed for Christmas in December.
-THEMES = {"auto": "Automático", "padrao": "Padrão", "neon": "Neon", "gelo": "Gelo", "lava": "Lava", "natal": "Natal"}
+# key -> name shown. "auto" is the plain island, dressed up on festive days.
+THEMES = {"auto": "Automático", "padrao": "Padrão", "neon": "Neon", "gelo": "Gelo", "lava": "Lava", "clima": "Clima", "natal": "Natal",
+          "halloween": "Halloween", "carnaval": "Carnaval", "copa": "Copa"}
 PERSONALITIES = {"mordomo": "Mordomo", "zoeiro": "Zoeiro", "serio": "Sério"}
 
 FOCUS_MINUTES = 50
@@ -22,7 +23,13 @@ def theme_for(chosen: str, now: datetime) -> str:
     """The theme to draw for a configured choice."""
     if chosen in THEMES and chosen != "auto":
         return chosen
-    return "natal" if now.month == 12 and now.day <= 26 else "padrao"
+    if now.month == 12 and now.day <= 26:
+        return "natal"
+    if now.month == 10 and now.day >= 25:
+        return "halloween"
+    from .briefing import easter
+
+    return "carnaval" if 46 <= (easter(now.year) - now.date()).days <= 51 else "padrao"
 
 
 @dataclass(frozen=True)
@@ -80,5 +87,9 @@ def run_scene(name: str, pc, tell: Callable[..., None], add_reminder: Callable[[
         when = (now or datetime.now()) + timedelta(minutes=scene.minutes)
         if attempt("reminder", lambda: add_reminder("Acabou o foco, levanta um pouco", when)):
             said.append(f"Te chamo daqui a {scene.minutes} minutos.")
+    if name == "foco":
+        from ..dxs import count
+
+        count("focos")
     tell("scene", name=name)
     return " ".join(said + [scene.farewell]).strip()

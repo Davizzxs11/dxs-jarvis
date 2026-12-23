@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from jarvis.utils.spotify_api import SearchHit
 from jarvis.utils.windows_pc import PcBackend
 
 pytestmark = pytest.mark.unit
@@ -64,7 +65,7 @@ class FakeClient:
 
     def play_query(self, query, kind, open_app=None):
         self.calls.append(("play", query, kind))
-        return SimpleNamespace(label="Máquina do Tempo - Matuê")
+        return SearchHit("track", "spotify:track:1", "Máquina do Tempo", "Matuê")
 
 
 def _run(text, client):
@@ -140,3 +141,11 @@ def test_an_abbreviation_with_dots_is_not_a_site():
 
     assert parse_web("abra uma O.S para o equipamento 6000") is None
     assert parse_web("abre exemplo.com.br/pagina") == ("site", "exemplo.com.br/pagina", None)
+
+
+def test_a_playlist_link_plays_directly():
+    client = FakeClient()
+    link = "https://open.spotify.com/playlist/7110oQdXKCBofaBanEYo1Z?si=abc"
+    _run(f"toca essa playlist {link}", client)
+    _run(link, client)
+    assert client.calls == [("play", "spotify:playlist:7110oQdXKCBofaBanEYo1Z", "link")] * 2

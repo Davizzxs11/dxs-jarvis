@@ -230,6 +230,17 @@ def tell_island(action: str, **data: Any) -> None:
     print(DXS_ISLAND_PREFIX + json.dumps({"action": action, **data}, ensure_ascii=False), flush=True)
 
 
+def count(what: str, name: str = "", cfg: Any = None) -> None:
+    """Count something for the trophies. Never gets in the way of the request."""
+    from .utils import dxs_stores
+    from .utils.life_log import LifeLog
+
+    try:
+        LifeLog(dxs_stores.data_dir(cfg) / "vida.json").add(what, name=name)
+    except Exception as exc:
+        debug_log(f"life log not written ({type(exc).__name__})", "dxs")
+
+
 def save_choice(values: Dict[str, Any], path: Optional[Path] = None) -> bool:
     """Keep a choice made by voice or text in the config, next to the other values."""
     cfg_path = Path(path) if path is not None else get_config_path()

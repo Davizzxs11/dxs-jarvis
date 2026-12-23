@@ -67,11 +67,27 @@ whole monitor, except during a reminder or a live activity.
 
 ### Themes (`island_themes.py`, `jarvis/utils/scenes.py`)
 
-`dxs_island_theme` is `auto`, `padrao`, `neon`, `gelo`, `lava` or `natal`.
-`auto` is the plain island, dressed for Christmas from 1 to 26 December. A theme
+`dxs_island_theme` is one of `scenes.THEMES`. `auto` is the plain island, dressed
+up for Christmas (1 to 26 December), Halloween (25 to 31 October) and Carnival.
+`clima` follows the weather outside (sun, clouds, rain, storm, night). A theme
 brings its colours, its glass and two layers drawn from the clock: one inside
 the glass, under the content, and one on the edge. While a song plays the light
 keeps the colours of the cover. A scene may lend a theme until the next scene.
+
+### Pingo (`island_pet.py`)
+
+An original little creature at the end of the bar and beside the clock of the
+open island (`dxs_pet`). He sleeps from 23:00 to 5:00 and after "vou dormir",
+dances while music plays, listens, thinks, follows the mouse with his eyes and
+is happy for a moment when clicked or when a trophy is won. He keeps the colours
+of the theme, not of the cover.
+
+### Beat (`dxs_beat`)
+
+While a song plays and the island is visible, `_BeatWorker` reads the volume
+meter Windows keeps for Spotify, 30 times a second, and turns what is louder
+than the recent average into a pulse. It measures volume, not frequencies, and
+no sound is recorded. The equaliser, the light and Pingo follow it.
 
 ### Lyrics (`jarvis/utils/lyrics.py`)
 
@@ -111,6 +127,34 @@ before the LLM, after work orders. What only the desktop can do travels as one
   Programs and scripts among the downloads offer only their folder, never "Abrir".
 - **Manner** (`dxs_personality`): `mordomo`, `zoeiro` or `serio`, read at every
   reply, changes only the persona part of the system prompt.
+
+### Tools (`island_tools.py`, `jarvis/reply/quick_tools.py`)
+
+Parsed before the LLM, after the requests above.
+
+- **Routines** (`routines.py`, `rotinas.json`): "quando eu falar X, ..." keeps up
+  to eight steps, each one a request the PC answers by itself. Work orders and
+  other routines are refused as steps.
+- **Sums** (`sums.py`): percentages, arithmetic (never `eval`), units and
+  currency at the last reference rate.
+- **Notes and ideas** (`anotacoes.json`) and the **Wi-Fi password** (`wifi.py`)
+  never join the conversation sent to the hosted model (`stays_here`). The
+  password is only on the sheet.
+- **What weighs** (`pc_doctor.heaviest`): programs with their processes added up.
+  Closing one takes two clicks; Windows itself and Jarvis are never offered.
+- **Tidying up** (`pc_doctor.look_for_mess`): equal files by content. Only copies
+  inside Downloads may go, one of each always stays, and they go to the recycle
+  bin after a click.
+- **Colour and text of the screen** (`screen_picker.py`, `ocr.py`): over a still
+  photo of the screen. The text is read by the reader of Windows, offline.
+- **For the channel**: ideas, or title, description and tags, by the hosted model.
+- **Life log** (`life_log.py`, `vida.json`): counts by day, for thirteen trophies,
+  playtime and the look back. A game is known by the launcher folder it runs
+  from, one minute at a time while in front.
+- **Opening** (`dxs_opening.py`, `dxs_opening`): under four seconds, on the first
+  start of the day, never over a full screen, skipped by a click or key.
+
+A failure in any of them is told in the island and never ends the app.
 
 While a work order sheet is open none of these replaces it, and an answer that
 arrives after its sheet was closed is dropped.
