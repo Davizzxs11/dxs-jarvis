@@ -136,7 +136,8 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
   transcript buffer; typed text is handled before redaction. Neither reaches a
   model, the dialogue memory, the diary or the log. The daemon prints one
   `__DXS_ORDER__:` line for the desktop. Unclear requests get an example, not a
-  guess. Without the script, a clear request is answered with how to connect it.
+  guess. Without the script, a clear request opens a sheet
+  with "Ligar agora", which connects the system and goes on with the request.
 - **Openings in one breath**: "abre uma O.S. pro 6000 trocar mangueira no setor
   de pintura" fills the equipment, the service and the box ("setor" and
   "oficina de" mean the box). What was not said stays empty in the form.
@@ -167,6 +168,8 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
 - **Installing**: "Sistema de O.S." in Configurações copies the newest
   downloaded script to the data folder and opens it in the browser, where the
   userscript manager installs and updates it from the bridge.
+  Until the script has called once from the browser, the waiting sheet leads to
+  the installation instead of the system.
 
 ## Morning briefing (`briefing_overlay.py`, `desktop_assets/briefing/`, `jarvis/utils/briefing.py`)
 

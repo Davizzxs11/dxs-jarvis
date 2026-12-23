@@ -374,6 +374,9 @@ class OrderDesk(QObject):
         title, text = self._busy_text
         if connected:
             self.sheet.show_busy(title, text)
+        elif not self.bridge.installed:
+            self._on_second = lambda: self.open_url(self.bridge.install_url)
+            self.sheet.show_busy(title, "Confirma no Tampermonkey e dá F5 na aba do sistema.", "Instalar no navegador")
         else:
             self._on_second = lambda: self.open_url(self.bridge.home_url)
             self.sheet.show_busy(title, "Esperando o sistema. Abre e entra nele.", "Abrir o sistema")

@@ -2466,6 +2466,30 @@ class JarvisSystemTray:
         request, desk = OrderRequest.from_line(line.strip()), getattr(self, "order_desk", None)
         if request is not None and desk is not None:
             desk.handle(request)
+        elif request is not None:
+            self._offer_orders(request)
+
+    def _offer_orders(self, request) -> None:
+        """An order was asked for without the private script: connect it here and go on with the request."""
+        from desktop_app.order_sheet import OrderSheet
+
+        if self.notch_window is None:
+            self.show_notch()
+        notch = self.notch_window
+        sheet = self._order_offer = OrderSheet(notch.accent.name())
+
+        def connect(_fields: dict) -> None:
+            notch.close_sheet()
+            self.connect_orders()
+            if getattr(self, "order_desk", None) is not None:
+                self.order_desk.handle(request)
+
+        sheet.confirmed.connect(connect)
+        sheet.dismissed.connect(notch.close_sheet)
+        sheet.show_page("Ligar o sistema de O.S.", "É só na primeira vez", icon="list", confirm="Ligar agora", close="Agora não",
+                        note="Uso o arquivo sistema-os.user.js que está em Downloads. O navegador vai abrir o Tampermonkey: "
+                             "clica em Instalar e dá F5 na aba do sistema.")
+        notch.open_sheet(sheet)
 
     def connect_orders(self) -> None:
         """Install the private site script: copy it to the data folder and open it in the browser."""

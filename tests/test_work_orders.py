@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from jarvis.utils.work_orders import OrderRequest, mentions_order, parse_order
+from jarvis.utils.work_orders import OrderRequest, is_clear_request, mentions_order, parse_order
 
 NOW = datetime(2026, 12, 23, 14, 5, 9)
 
@@ -137,3 +137,16 @@ def test_travels_as_one_line():
 ])
 def test_an_opening_said_in_one_breath(text, fields):
     assert parse_order(text, NOW) == OrderRequest("abrir", fields=fields)
+
+
+@pytest.mark.parametrize("text", [
+    "abrir O.S", "abrir OS", "abrir os", "abre os pro 6000", "abre uma ordem pro 6000", "abre o s pro 6000", "abre uma ó.s.", "abre uma o/s pro 6000",
+    "abra um os para o 6000", "consegue abrir os?", "nova os", "abre uma oes",
+])
+def test_every_way_of_asking_for_a_new_order(text):
+    assert is_clear_request(text) and parse_order(text, NOW).action == "abrir"
+
+
+@pytest.mark.parametrize("text", ["abre os documentos de 2025", "abre os jogos do 2025", "coloca as músicas em ordem"])
+def test_the_article_is_not_an_order(text):
+    assert not mentions_order(text)

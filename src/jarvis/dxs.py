@@ -238,11 +238,9 @@ def take_order(text: str) -> Optional[str]:
     from .debug import debug_log
     from .utils.work_orders import HELP, NOT_CONNECTED, orders_enabled, parse_order
 
-    if not orders_enabled():
-        return NOT_CONNECTED
     request = parse_order(text)
     if request is None or request.action == "ajuda":
         return HELP
     debug_log(f"work order request: {request.action}", "reply")
     print(request.to_line(), flush=True)
-    return "Beleza, olha na ilha."
+    return "Beleza, olha na ilha." if orders_enabled() else NOT_CONNECTED

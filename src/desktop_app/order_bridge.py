@@ -72,6 +72,7 @@ class OrderBridge(QObject):
         self._was_connected = False
         self._server: Optional[ThreadingHTTPServer] = None
         self._stopping = False
+        self.installed = False  # True once the script has called from the browser
         self.key = self._load_key()
         self._watch = QTimer(self)
         self._watch.setInterval(1000)
@@ -81,18 +82,22 @@ class OrderBridge(QObject):
     def _load_key(self) -> str:
         path = self.data_dir / "ponte-os.json"
         try:
-            key = json.loads(path.read_text(encoding="utf-8"))["key"]
-            if re.fullmatch(r"[\w-]{24,}", key):
-                return key
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if re.fullmatch(r"[\w-]{24,}", saved["key"]):
+                self.installed = saved.get("installed") is True
+                return saved["key"]
         except (OSError, ValueError, KeyError, TypeError):
             pass
         key = secrets.token_urlsafe(24)
+        self._save(key)
+        return key
+
+    def _save(self, key: str) -> None:
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"key": key}), encoding="utf-8")
+            (self.data_dir / "ponte-os.json").write_text(json.dumps({"key": key, "installed": self.installed}), encoding="utf-8")
         except OSError as exc:
-            debug_log(f"order bridge key not saved: {type(exc).__name__}", "desktop")
-        return key
+            debug_log(f"order bridge state not saved: {type(exc).__name__}", "desktop")
 
     @property
     def base(self) -> str:
@@ -202,6 +207,9 @@ class OrderBridge(QObject):
         connected = self.connected
         if connected != self._was_connected:
             self._was_connected = connected
+            if connected and not self.installed:
+                self.installed = True
+                self._save(self.key)
             self.connection_changed.emit(connected)
 
     # ── what the script asks (server threads) ────────────────────────

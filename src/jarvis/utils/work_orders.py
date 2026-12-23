@@ -50,14 +50,24 @@ def newest_download(folder: Path) -> Optional[Path]:
         return None
 
 
+def script_version(path: Path) -> tuple:
+    """The ``dxs-versao`` of a script as numbers; empty when there is none."""
+    try:
+        found = re.search(r"^// dxs-versao:\s*([\d.]+)", Path(path).read_text(encoding="utf-8"), re.MULTILINE)
+    except (OSError, UnicodeDecodeError):
+        return ()
+    return tuple(int(part) for part in found.group(1).split(".") if part) if found else ()
+
+
 def install_site_script(source: Path, data_dir: Optional[Path] = None) -> Path:
-    """Copy the private script to the data folder. Raises ValueError for another file."""
+    """Copy the private script to the data folder, unless a newer one is there. Raises ValueError for another file."""
     text = Path(source).read_text(encoding="utf-8")
     if "==UserScript==" not in text or "__BASE__" not in text or "dxs-home:" not in text:
         raise ValueError("Ele não parece ser o arquivo do sistema de O.S.")
     target = site_script_path(data_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
+    if script_version(source) >= script_version(target):
+        target.write_text(text, encoding="utf-8")
     return target
 
 
@@ -85,12 +95,17 @@ class OrderRequest:
             return None
 
 
-# "O.S." however it was typed or heard. A bare "os" is also the article, so it
-# only counts next to a number, after "a/uma/da/na", or in capitals.
+# "O.S." however it was typed or heard. A bare "os" is also the article, so it only counts next to a
+# number, after "a/uma/da/na", in capitals, or when the verb has nothing else to act on.
 _DOTTED = re.compile(r"\b[oO]\s?\.\s?[sS]\b\.?")
 _CAPITALS = re.compile(r"\bO\.?S\b")
-_FULL = re.compile(r"\bordem\s+(?:de\s+)?servicos?\b|\bordens\s+(?:de\s+)?servicos?\b")
-_ARTICLE = re.compile(r"\b(?:a|uma|da|na|nova|essa|esta|minha|as|umas|das|nas)\s+os\b")
+_SPACED = re.compile(r"\bo s\b")  # "o s", "O/S", "ó.s."
+_VERBS = r"(?:abr[aei]r?|cri[ae]r?|ger[ae]r?|encerr[ae]r?|fech[ae]r?|finaliz[ae]r?|consult[ae]r?|mostr[ae]r?|nova)"
+_FULL = re.compile(r"\bordem\s+(?:de\s+)?servicos?\b|\bordens\s+(?:de\s+)?servicos?\b|\bordem\s+(?:n(?:umero|o)?\s+)?(?=\d{4,}\b)"
+                   rf"|(?<=\babrir )ordem$|\b(?:um|uma|nova)\s+ordem(?=\s*$|\s+(?:para|pra|pro|no|na|do|da|corretiva|preventiva)\b)")
+_ARTICLE = re.compile(r"\b(?:a|um|uma|da|na|nova|essa|esta|minha)\s+(?:os|oss|oes)\b")
+_SEVERAL = re.compile(r"\b(?:as|umas|das|nas)\s+os\b")
+_ALONE = re.compile(rf"\b{_VERBS}\s+os(?=\s*$|\s+(?:agora|por favor)\b|\s+(?:corretiva|preventiva)\b|\s+(?:para|pra|pro|no|na|do|da|em)\b.*\d{{2,}})")
 _NUMBERED = re.compile(r"\bos\s+(?:n(?:umero|o)?\s+)?\d{4,}\b")
 
 _OPEN = re.compile(r"\b(?:abre|abra|abrir|cria|crie|criar|nova|gera|gerar|lanca|lancar|registra|registrar)\b")
@@ -104,8 +119,8 @@ _LIST = re.compile(r"\b(?:abertas?|pendentes?|em execucao)\b")
 
 def mentions_order(text: str) -> bool:
     plain = normalise(text)
-    return bool(_DOTTED.search(text or "") or _CAPITALS.search(text or "") or _FULL.search(plain)
-                or _ARTICLE.search(plain) or _NUMBERED.search(plain))
+    return bool(_DOTTED.search(text or "") or _CAPITALS.search(text or "")
+                or any(said.search(plain) for said in (_SPACED, _FULL, _ARTICLE, _SEVERAL, _ALONE, _NUMBERED)))
 
 
 def is_clear_request(text: str) -> bool:
@@ -113,9 +128,10 @@ def is_clear_request(text: str) -> bool:
     request = parse_order(text)
     if request is None or request.action == "ajuda":
         return False
-    plain = _prepare(text)
-    return bool(_DOTTED.search(text) or _FULL.search(normalise(text))
-                or ((request.number or request.fields) and any(verb.search(plain) for verb in (_OPEN, _CLOSE, _RUN, _ADD))))
+    heard, plain = normalise(text), _prepare(text)
+    if _DOTTED.search(text) or any(said.search(heard) for said in (_SPACED, _FULL, _ALONE, _NUMBERED)):
+        return True
+    return not _SEVERAL.search(heard) and any(verb.search(plain) for verb in (_OPEN, _CLOSE, _RUN, _ADD))
 
 
 def _prepare(text: str) -> str:
@@ -124,7 +140,8 @@ def _prepare(text: str) -> str:
     t = re.sub(r"(?<=\d)[.](?=\d{3}\b)", "", t)
     t = re.sub(r"(\d{1,2})\s*(?:h|:)\s*(\d{2})\b", r"\1h\2", t)
     t = t.replace("/", " barra ")
-    t = _FULL.sub(" os ", normalise(t))
+    t = _SPACED.sub(" os ", _FULL.sub(" os ", normalise(t)))
+    t = re.sub(r"\b(um|uma|a|nova|da|na) (?:oss|oes)\b", r"\1 os", t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -280,6 +297,5 @@ def parse_order(text: str, now: Optional[datetime] = None) -> Optional[OrderRequ
     return OrderRequest("ajuda")
 
 
-NOT_CONNECTED = ("O sistema de O.S. ainda não está ligado. Baixa o arquivo sistema-os.user.js, abre o painel, vai em Configurações "
-                 "e clica em Sistema de O.S. Depois é só pedir de novo.")
+NOT_CONNECTED = "O sistema de O.S. ainda não está ligado. Clica em Ligar agora, aí na ilha."
 HELP = "Me fala o número. Exemplos: “consulta a O.S. 1234”, “encerra a O.S. 1234” ou “abre uma O.S. pro 567”."

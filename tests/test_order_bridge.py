@@ -77,6 +77,14 @@ class TestServer:
         assert bridge.known_causes() == ["vazamento", "quebra"]
         assert bridge.home_url == "https://sistema.exemplo/lista"
 
+    def test_it_remembers_that_the_browser_has_the_script(self, bridge, data_dir):
+        from desktop_app.order_bridge import OrderBridge
+
+        assert not bridge.installed
+        bridge._last_contact = bridge._now()
+        bridge.check()
+        assert bridge.installed and OrderBridge(data_dir, port=0).installed
+
     def test_the_key_is_kept(self, bridge, data_dir, qapp):
         from desktop_app.order_bridge import OrderBridge
 
@@ -169,6 +177,16 @@ def test_the_newest_download_is_installed(tmp_path):
     assert newest_download(downloads) == new
 
 
+def test_an_old_download_does_not_replace_a_newer_script(tmp_path):
+    old, new = tmp_path / "velho.js", tmp_path / "novo.js"
+    old.write_text(SCRIPT.replace("dxs-versao: 2.3", "dxs-versao: 1.9"))
+    new.write_text(SCRIPT.replace("dxs-versao: 2.3", "dxs-versao: 1.10"))
+    data = tmp_path / "dados"
+    for source in (old, new, old):
+        target = install_site_script(source, data)
+    assert "1.10" in target.read_text()
+
+
 def test_another_file_is_refused(tmp_path):
     other = tmp_path / "outro.user.js"
     other.write_text("alert(1)")
@@ -191,7 +209,8 @@ class FakeBridge:
         class Bridge(QObject):
             finished = pyqtSignal(str, dict)
             connection_changed = pyqtSignal(bool)
-            connected, home_url = True, "https://sistema.exemplo/lista"
+            connected, installed = True, True
+            home_url, install_url = "https://sistema.exemplo/lista", "http://127.0.0.1:1/chave/sistema-os.user.js"
 
             def __init__(self):
                 super().__init__()
@@ -234,6 +253,17 @@ def actions(desk):
 
 
 class TestDesk:
+    def test_the_first_time_it_leads_to_the_installation(self, desk):
+        desk.bridge.connected = desk.bridge.installed = False
+        desk.handle(OrderRequest("consultar", "12345"))
+        assert "Tampermonkey" in desk.sheet.header.text
+        desk.sheet.second_button.click()
+        assert desk.urls == [desk.bridge.install_url]
+        desk.bridge.installed = True
+        desk.bridge.connection_changed.emit(False)
+        desk.sheet.second_button.click()
+        assert desk.urls[-1] == desk.bridge.home_url
+
     def test_closing_reads_first_and_writes_only_after_the_button(self, desk):
         desk.handle(OrderRequest("encerrar", "12345"))
         assert actions(desk) == ["consultar"]
@@ -433,14 +463,14 @@ class TestPrivacy:
         assert OrderRequest.from_line(lines[0]).number == "12345"
         assert "12345" not in reply and memory.mock_calls == [] and db.mock_calls == []
 
-    @pytest.mark.parametrize("text", ["encerra a O.S. 12345", "abra uma O.S para o equipamento 6000", "abre uma os pro 6000"])
+    @pytest.mark.parametrize("text", ["encerra a O.S. 12345", "abra uma O.S para o equipamento 6000", "abre uma os pro 6000", "abrir OS", "abrir os"])
     def test_without_the_script_it_says_how_to_connect(self, data_dir, capsys, text):
         from jarvis.reply.engine import run_reply_engine
 
         (data_dir / SCRIPT_NAME).unlink()
         memory, db = MagicMock(), MagicMock()
         reply = run_reply_engine(db, MagicMock(), None, text, memory, quiet=True)
-        assert "Sistema de O.S." in reply and "__DXS_ORDER__:" not in capsys.readouterr().out
+        assert "Ligar agora" in reply and "__DXS_ORDER__:" in capsys.readouterr().out
         assert memory.mock_calls == [] and db.mock_calls == []
 
     @pytest.mark.parametrize("text", ["qual OS é melhor, Windows ou Linux?", "abre as os do windows"])

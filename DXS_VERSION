@@ -1,5 +1,4 @@
-1.11.1
-- "Abra uma O.S para o equipamento X verificar vazamento para o setor Y" agora preenche equipamento, servico e box de uma vez.
-- "O.S" nunca mais vira site. Se o sistema ainda nao estiver ligado, ele explica como ligar.
-- Se o servico ja fala a causa (verificar vazamento), a causa vai junto.
-- Baixe de novo o seu arquivo sistema-os.user.js e clique em Sistema de O.S. nas Configuracoes.
+1.11.2
+- Pode pedir de qualquer jeito: abrir OS, abrir os, O.S, ordem, o/s. Nao escapa mais pra IA nem pra site.
+- Se o sistema ainda nao estiver ligado, a ilha mostra o botao Ligar agora e depois continua o seu pedido.
+- Na primeira vez a ilha leva direto pra instalacao no Tampermonkey.
