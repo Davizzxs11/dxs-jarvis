@@ -19,6 +19,7 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from jarvis.debug import debug_log
+from jarvis.reply.quick_commands import normalise
 from jarvis.utils.work_orders import OrderRequest
 from desktop_app import island_art as art
 from desktop_app.order_bridge import WRITES
@@ -634,12 +635,13 @@ class OrderDesk(QObject):
 
     # ── a requested service ──────────────────────────────────────────
     def _with_usual(self, fields: dict) -> dict:
-        """Fill in the usual reason and cause. A different reason keeps its cause open."""
+        """Fill in the usual reason and the cause the service names, or the usual one. A different reason keeps its cause open."""
         usual, filled = self.bridge.usual_service(), dict(fields)
         reason = usual.get("motivo", "")
         filled["motivo"] = filled.get("motivo") or reason
         if not filled.get("causa") and filled["motivo"].lower() == reason.lower():
-            filled["causa"] = usual.get("causa", "")
+            named = (cause for cause in self.bridge.known_causes() if cause in normalise(filled.get("servico", "")).split())
+            filled["causa"] = next(named, usual.get("causa", ""))
         return filled
 
     def _add_service(self, request: OrderRequest) -> None:

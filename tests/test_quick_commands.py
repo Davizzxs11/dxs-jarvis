@@ -133,3 +133,10 @@ def test_parse_library_requests(text, expected):
     from jarvis.reply.quick_commands import parse_command
 
     assert parse_command(text) == expected
+
+
+def test_an_abbreviation_with_dots_is_not_a_site():
+    from jarvis.reply.quick_commands import parse_web
+
+    assert parse_web("abra uma O.S para o equipamento 6000") is None
+    assert parse_web("abre exemplo.com.br/pagina") == ("site", "exemplo.com.br/pagina", None)

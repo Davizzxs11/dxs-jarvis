@@ -21,6 +21,7 @@ SCRIPT = """// ==UserScript==
 // dxs-versao: 2.3
 // dxs-tipos: corretiva=7, preventiva=8
 // dxs-servico: motivo=corretiva, causa=desgaste
+// dxs-causas: vazamento, quebra
 const BASE = '__BASE__';
 """
 NOW = datetime(2026, 12, 23, 14, 5, 9)
@@ -73,6 +74,7 @@ class TestServer:
     def test_reads_the_habits_of_the_script(self, bridge):
         assert bridge.known_types() == {"corretiva": "7", "preventiva": "8"}
         assert bridge.usual_service() == {"motivo": "corretiva", "causa": "desgaste"}
+        assert bridge.known_causes() == ["vazamento", "quebra"]
         assert bridge.home_url == "https://sistema.exemplo/lista"
 
     def test_the_key_is_kept(self, bridge, data_dir, qapp):
@@ -162,7 +164,9 @@ def test_the_newest_download_is_installed(tmp_path):
     assert not orders_enabled(data)
     install_site_script(second, data)
     assert orders_enabled(data)
-    assert new.name  # Chrome's other naming is chosen by hand in the file dialog
+    os.utime(second, (2, 2))
+    new.write_text(SCRIPT)
+    assert newest_download(downloads) == new
 
 
 def test_another_file_is_refused(tmp_path):
@@ -206,6 +210,9 @@ class FakeBridge:
 
             def usual_service(self):
                 return {"motivo": "corretiva", "causa": "desgaste"}
+
+            def known_causes(self):
+                return ["vazamento", "quebra"]
 
             def answer(self, **data):
                 self.finished.emit(str(len(self.sent)), {"ok": True, "dados": data})
@@ -344,6 +351,10 @@ class TestDesk:
         data = desk.bridge.sent[0][1]
         assert (data["motivo"], data["causa"]) == sent
 
+    def test_the_service_can_name_its_cause(self, desk):
+        desk.handle(OrderRequest("servico", "12345", fields={"servico": "verificar vazamento"}))
+        assert desk.bridge.sent[0][1]["causa"] == "vazamento"
+
     def test_another_reason_does_not_borrow_the_usual_cause(self, desk):
         desk.handle(OrderRequest("servico", "12345", fields={"servico": "122", "motivo": "preventiva"}))
         assert actions(desk) == [] and desk.sheet.fields["causa"].text() == ""
@@ -422,12 +433,22 @@ class TestPrivacy:
         assert OrderRequest.from_line(lines[0]).number == "12345"
         assert "12345" not in reply and memory.mock_calls == [] and db.mock_calls == []
 
-    def test_only_with_the_script_installed(self, data_dir):
+    @pytest.mark.parametrize("text", ["encerra a O.S. 12345", "abra uma O.S para o equipamento 6000", "abre uma os pro 6000"])
+    def test_without_the_script_it_says_how_to_connect(self, data_dir, capsys, text):
+        from jarvis.reply.engine import run_reply_engine
+
+        (data_dir / SCRIPT_NAME).unlink()
+        memory, db = MagicMock(), MagicMock()
+        reply = run_reply_engine(db, MagicMock(), None, text, memory, quiet=True)
+        assert "Sistema de O.S." in reply and "__DXS_ORDER__:" not in capsys.readouterr().out
+        assert memory.mock_calls == [] and db.mock_calls == []
+
+    @pytest.mark.parametrize("text", ["qual OS é melhor, Windows ou Linux?", "abre as os do windows"])
+    def test_without_the_script_other_meanings_go_on(self, data_dir, text):
         from jarvis.dxs import is_private_order
 
-        assert is_private_order("encerra a O.S. 12345")
         (data_dir / SCRIPT_NAME).unlink()
-        assert not is_private_order("encerra a O.S. 12345")
+        assert not is_private_order(text)
 
     @pytest.mark.parametrize("text,handled", [("jarvis encerra a O.S. 12345", True), ("vou fechar a O.S. 12345 agora", False)])
     def test_speech_never_reaches_the_intent_judge(self, capsys, text, handled):

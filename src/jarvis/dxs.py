@@ -222,9 +222,9 @@ def announce_reply(heard: str, reply: str) -> None:
 # ── work orders ─────────────────────────────────────────────────────────
 def is_private_order(text: str) -> bool:
     """True for speech or text about the company's work orders, which stays on this PC."""
-    from .utils.work_orders import mentions_order, orders_enabled
+    from .utils.work_orders import is_clear_request, mentions_order, orders_enabled
 
-    return mentions_order(text) and orders_enabled()
+    return mentions_order(text) and (orders_enabled() or is_clear_request(text))
 
 
 def take_order(text: str) -> Optional[str]:
@@ -236,8 +236,10 @@ def take_order(text: str) -> Optional[str]:
     if not is_private_order(text):
         return None
     from .debug import debug_log
-    from .utils.work_orders import HELP, parse_order
+    from .utils.work_orders import HELP, NOT_CONNECTED, orders_enabled, parse_order
 
+    if not orders_enabled():
+        return NOT_CONNECTED
     request = parse_order(text)
     if request is None or request.action == "ajuda":
         return HELP

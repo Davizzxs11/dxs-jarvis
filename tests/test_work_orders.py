@@ -120,3 +120,20 @@ def test_travels_as_one_line():
     assert "\n" not in line and OrderRequest.from_line(line) == request
     assert OrderRequest.from_line("__DXS_ORDER__:{\"action\": \"apagar\"}") is None
     assert OrderRequest.from_line("__DXS_ORDER__:lixo") is None
+
+
+@pytest.mark.parametrize("text,fields", [
+    ("ABRA UMA O.S PARA O EQUIPAMENTO 6000 VERIFICAR VAZAMENTO PARA O SETOR DE CAMINHÕES",
+     {"equipamento": "6000", "servico": "verificar vazamento", "box": "caminhoes"}),
+    ("abre uma O.S pro 6000 trocar mangueira por vazamento no setor de máquinas pesadas condutor 1234",
+     {"equipamento": "6000", "servico": "trocar mangueira", "causa": "vazamento", "box": "maquinas pesadas", "condutor": "1234"}),
+    ("abre uma os de trocar pneu pro 6000", {"equipamento": "6000", "servico": "trocar pneu"}),
+    ("abre uma os pro 6000 às 13h trocar óleo", {"equipamento": "6000", "servico": "trocar oleo", "data": "23/12/2026 13:00:00"}),
+    ("abre uma os pro 6000 na oficina de tratores consertar pneu",
+     {"equipamento": "6000", "servico": "consertar pneu", "box": "tratores", "local": "Oficina"}),
+    ("abre uma os pro 6000 setor de pintura agora", {"equipamento": "6000", "box": "pintura"}),
+    ("abre uma os pro 6000 setor 1", {"equipamento": "6000", "box": "1"}),
+    ("abre uma os pro 6000 por favor", {"equipamento": "6000"}),
+])
+def test_an_opening_said_in_one_breath(text, fields):
+    assert parse_order(text, NOW) == OrderRequest("abrir", fields=fields)

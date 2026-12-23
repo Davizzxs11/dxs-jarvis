@@ -156,7 +156,7 @@ def parse_web(text: str) -> Optional[tuple]:
         if kind == "site":
             query = re.sub(r"^(?:o|a|os|as) ", "", query)
             if site_url(query) is None:
-                domain = re.search(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?)", (text or "").lower())
+                domain = re.search(r"\b((?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)(?![\w.-])", (text or "").lower())
                 if domain is None:
                     return None  # not a site we know: let the assistant handle it
                 query = domain.group(1)

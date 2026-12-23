@@ -61,6 +61,7 @@ Com o seu arquivo particular `sistema-os.user.js` instalado, o Jarvis trabalha n
 - "consulta a O.S. 12345"
 - "tem O.S. aberta do 6000?"
 - "abre uma O.S. corretiva pro 6000, condutor 10000, box 5, serviço trocar óleo do motor"
+- "abre uma O.S. pro 6000 verificar vazamento no setor de pintura"
 - "coloca o serviço consertar pneu na O.S. 12345"
 - "coloca o serviço trocar mangueira na O.S. 12345 corretiva vazamento"
 - "encerra a O.S. 12345 às 15:30"

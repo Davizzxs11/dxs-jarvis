@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
@@ -127,6 +127,10 @@ class OrderBridge(QObject):
     def usual_service(self) -> Dict[str, str]:
         """The reason and cause used when none was said."""
         return self._pairs("dxs-servico")
+
+    def known_causes(self) -> List[str]:
+        """Causes that a service can name by itself, such as "verificar vazamento"."""
+        return [cause.strip() for cause in read_header(self._source(), "dxs-causas").split(",") if cause.strip()]
 
     # ── life ─────────────────────────────────────────────────────────
     def start(self) -> bool:

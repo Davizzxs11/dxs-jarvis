@@ -136,7 +136,10 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
   transcript buffer; typed text is handled before redaction. Neither reaches a
   model, the dialogue memory, the diary or the log. The daemon prints one
   `__DXS_ORDER__:` line for the desktop. Unclear requests get an example, not a
-  guess.
+  guess. Without the script, a clear request is answered with how to connect it.
+- **Openings in one breath**: "abre uma O.S. pro 6000 trocar mangueira no setor
+  de pintura" fills the equipment, the service and the box ("setor" and
+  "oficina de" mean the box). What was not said stays empty in the form.
 - **The bridge** listens on 127.0.0.1 only. Addresses start with a random key,
   and requests with a web `Origin` or a foreign `Host` are refused. A signed-in
   page of the system long-polls for work and opens a background tab per
@@ -154,7 +157,8 @@ generic actions (`consultar`, `listar`, `ensaiar`, `abrir`,
 - **Services**: one can be said together with a new order (it is checked and
   confirmed once the order exists) or added to an open order later. Reason and
   cause are always sent: when not said, the usual pair comes from the private
-  script (`dxs-servico`). Another reason without a cause opens the form instead
+  script (`dxs-servico`), or the cause that the service itself names
+  (`dxs-causas`). Another reason without a cause opens the form instead
   of borrowing the usual cause.
 - **Writes happen once.** The script notes the write before pressing save; if
   the page reloads or times out it only reads the system again. The result

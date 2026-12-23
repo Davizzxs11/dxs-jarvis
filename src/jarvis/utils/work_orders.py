@@ -42,9 +42,9 @@ def orders_enabled(data_dir: Optional[Path] = None) -> bool:
 
 def newest_download(folder: Path) -> Optional[Path]:
     """The newest copy of the script in ``folder``; browsers add " (1)" to repeated names."""
-    stem, _, ending = SCRIPT_NAME.partition(".")
+    stem = SCRIPT_NAME.partition(".")[0]
     try:
-        copies = [f for f in folder.glob(f"{stem}*.{ending}") if f.is_file()]
+        copies = [f for f in folder.glob(f"{stem}*.js") if f.is_file()]
         return max(copies, key=lambda f: f.stat().st_mtime, default=None)
     except OSError:
         return None
@@ -108,6 +108,16 @@ def mentions_order(text: str) -> bool:
                 or _ARTICLE.search(plain) or _NUMBERED.search(plain))
 
 
+def is_clear_request(text: str) -> bool:
+    """True for something to do with an order, not a passing mention or an operating system."""
+    request = parse_order(text)
+    if request is None or request.action == "ajuda":
+        return False
+    plain = _prepare(text)
+    return bool(_DOTTED.search(text) or _FULL.search(normalise(text))
+                or ((request.number or request.fields) and any(verb.search(plain) for verb in (_OPEN, _CLOSE, _RUN, _ADD))))
+
+
 def _prepare(text: str) -> str:
     """Accent-free text with "O.S." as ``os`` and 12.345 as 12345. Slashes and colons stay."""
     t = _DOTTED.sub(" os ", text or "")
@@ -144,7 +154,7 @@ def parse_moment(plain: str, now: datetime) -> Optional[datetime]:
 
 _CODES = (
     ("condutor", re.compile(r"\b(?:condutor|motorista|operador|funcionario|matricula|cracha)\s+(?:n(?:umero|o)?\s+)?(\d{2,7})\b")),
-    ("box", re.compile(r"\bbox\s+(?:inicial\s+)?(\d{1,4})\b")),
+    ("box", re.compile(r"\b(?:box|setor)\s+(?:inicial\s+)?(\d{1,4})\b")),
     ("tipo", re.compile(r"\btipo\s+(\d{1,3})\b")),
     ("km", re.compile(r"\b(?:km|quilometragem|horimetro)\s+(\d{1,8})\b")),
     ("km", re.compile(r"\b(\d{2,8})\s*km\b")),
@@ -153,15 +163,25 @@ _CODES = (
 
 
 # "serviço trocar óleo, motivo corretiva": each name runs until the next comma or known word
-_STOP = (r"(?=\s*(?:virgula|$|\b(?:e\s+)?(?:motivo|causa|destino|condutor|motorista|operador|box|equipamento|frota|km|tipo|servico|"
-         r"no campo|na oficina|(?:na|no|a|da) os|corretiva|preventiva|por|foi)\b))")
-_NAMES = {key: re.compile(rf"\b(?:{words})\s+(?:solicitado\s+|inicial\s+|e\s+|de\s+|o\s+|a\s+)*(?!virgula|(?:na|no|a|da) os\b)(\S.*?){_STOP}")
+_STOP = (r"(?=\s*(?:virgula|$|\b(?:e\s+)?(?:motivo|causa|destino|condutor|motorista|operador|box|setor|equipamento|frota|km|tipo|servico|"
+         r"no campo|na oficina|(?:na|no|a|da) os|corretiva|preventiva|por|foi|ontem|hoje|agora|as \d{1,2}|(?:pr[oa]|para o) \d{2,6})\b))")
+_VERB = r"\b(?!(?:abrir|criar|gerar|registrar)\b)[a-z]{3,}[aei]r\b"
+_NAMES = {key: re.compile(rf"\b(?:{words})\s+(?:solicitado\s+|inicial\s+|e\s+|de\s+|o\s+|a\s+)*(?!virgula|(?:na|no|a|da) os\b)(\S.*?)"
+                          + (rf"(?:{_STOP}|(?=\s+{_VERB}))" if key == "box" else _STOP))
           for key, words in (("servico", "servico"), ("motivo", "motivo"), ("causa", "causa"), ("destino", "destino"),
-                             ("condutor", "condutor|motorista|operador"), ("box", "box"))}
+                             ("condutor", "condutor|motorista|operador"), ("box", "box|setor|oficina(?= d[eo] )"))}
+# "... para o" left at the end of a name when the next field starts
+_LOOSE_END = re.compile(r"(?:\s+(?:pr[oa]|para|no|na|do|da|de|e|o|a|com))+$")
+
+# "abre uma O.S. pro 6000 trocar mangueira": the work said right after the equipment, or before it
+_WORK_AFTER = re.compile(r"\b\d{1,6}\s+(?:virgula\s+)?(?:(?:pr[oa]|para|com|de|e)\s+)?(?=(?!(?:virgula|pr[oa]|para|agora|hoje|ontem|urgente|dia|as|por|foi|km|na|no|"
+                         r"em|e|condutor|motorista|operador|box|setor|oficina|tipo|corretiva|preventiva|revisao|vistoria|servico|motivo|causa|destino)\b)[a-z]{4,})")
+_WORK_BEFORE = re.compile(r"\bos\s+(?:(?:pr[oa]|para|de|com)\s+)?(?=" + _VERB + ")")
+_WORK_LATER = re.compile(r"\b\d{1,6}\b.*?\s(?=" + _VERB + ")")
 
 
 # "corretiva vazamento" or "por vazamento": the reason and the cause, said without naming the fields
-_NOT_A_CAUSE = (r"(?!(?:virgula|favor|pr[oa]|para|por|no|na|do|da|de|em|e|a|o|os|as|um|uma|condutor|motorista|operador|box|equipamento|frota|"
+_NOT_A_CAUSE = (r"(?!(?:virgula|favor|pr[oa]|para|por|no|na|do|da|de|em|e|a|o|os|as|um|uma|condutor|motorista|operador|box|setor|equipamento|frota|"
                 r"km|tipo|servico|motivo|causa|destino|ontem|hoje|dia|feito|feita)\b)")
 _REASON = re.compile(r"\b(corretiva(?:\s+(?:de\s+)?emergencia)?|preventiva)\b(?:\s+(?:por\s+|de\s+|com\s+)?" + _NOT_A_CAUSE + r"([a-z]+))?")
 _CAUSE = re.compile(r"\b(?:por|foi)\s+(?:(?:causa|conta)\s+d[eoa]\s+)?" + _NOT_A_CAUSE + r"([a-z]+)")
@@ -170,7 +190,7 @@ _CAUSE = re.compile(r"\b(?:por|foi)\s+(?:(?:causa|conta)\s+d[eoa]\s+)?" + _NOT_A
 def parse_names(prepared: str) -> Dict[str, str]:
     """Codes or names said for the fields that the system can look up."""
     found = {key: pattern.search(prepared) for key, pattern in _NAMES.items()}
-    names = {key: m.group(1).strip() for key, m in found.items() if m}
+    names = {key: _LOOSE_END.sub("", m.group(1).strip()) for key, m in found.items() if m}
     if "servico" not in names:
         return names
     # What follows the service is about it; before it, "corretiva" may only be the type of the order
@@ -244,6 +264,10 @@ def parse_order(text: str, now: Optional[datetime] = None) -> Optional[OrderRequ
             target = re.search(r"\b(?:pro|pra|para|no|na|do|da|ao)\s+(?:o |a )?(\d{1,6})\b", codes) or re.search(r"\b(\d{3,6})\b", codes)
             if target:
                 said["equipamento"] = target.group(1)
+        if not re.search(r"\bservico\b", with_commas):
+            work = _WORK_BEFORE.search(with_commas) or _WORK_AFTER.search(with_commas) or _WORK_LATER.search(with_commas)
+            if work:
+                with_commas = f"{with_commas[:work.end()]}servico {with_commas[work.end():]}"
         for key, name in parse_names(with_commas).items():
             said.setdefault(key, name)
         return OrderRequest("abrir", fields=said)
@@ -256,4 +280,6 @@ def parse_order(text: str, now: Optional[datetime] = None) -> Optional[OrderRequ
     return OrderRequest("ajuda")
 
 
+NOT_CONNECTED = ("O sistema de O.S. ainda não está ligado. Baixa o arquivo sistema-os.user.js, abre o painel, vai em Configurações "
+                 "e clica em Sistema de O.S. Depois é só pedir de novo.")
 HELP = "Me fala o número. Exemplos: “consulta a O.S. 1234”, “encerra a O.S. 1234” ou “abre uma O.S. pro 567”."
