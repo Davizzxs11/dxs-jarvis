@@ -108,6 +108,17 @@ class VideoReader:
 
         return asyncio.run(asyncio.wait_for(read(), 5))
 
+    def music(self, action: str) -> bool:
+        """Play or pause Spotify's own session. True when it took it."""
+        async def send() -> bool:
+            held = await self._manager.request_async()
+            session = next((s for s in held.get_sessions() if "spotify" in s.source_app_user_model_id.lower()), None)
+            if session is None:
+                return False
+            return bool(await (session.try_pause_async() if action == "pause" else session.try_play_async()))
+
+        return asyncio.run(asyncio.wait_for(send(), 5))
+
     def picture(self, video: Video) -> Optional[bytes]:
         """The picture of the video, when its page gives one."""
         async def read() -> Optional[bytes]:

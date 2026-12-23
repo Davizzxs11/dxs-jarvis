@@ -479,6 +479,32 @@ def query_lock():
         _chat_query_lock.release()
 
 
+def _start_phone(db, cfg):
+    """Answer the paired phone with the same engine as the typed chat. None without a bot key."""
+    from .utils.phone_bot import KEY, PhoneBot
+
+    key = str(getattr(cfg, "dxs_phone_key", "") or "")
+    if not isinstance(getattr(cfg, "dxs_phone_key", ""), str) or not KEY.fullmatch(key):
+        return None
+
+    def answer(text: str) -> Optional[str]:
+        from .reply.engine import run_reply_engine
+
+        if not _chat_query_lock.acquire(timeout=45):
+            return "Tô ocupado com outra coisa. Manda de novo daqui a pouco."
+        try:
+            return run_reply_engine(db=db, cfg=cfg, tts=None, text=text, dialogue_memory=_global_dialogue_memory, language=None, quiet=True)
+        finally:
+            _chat_query_lock.release()
+
+    from .dxs import save_choice
+
+    phone = PhoneBot(key, cfg.dxs_phone_chat, cfg.dxs_phone_code, answer, save_choice)
+    phone.start()
+    print("📱 Celular ligado pelo Telegram", flush=True)
+    return phone
+
+
 def cancel_active_chat_query() -> None:
     """Cancel the in-flight text-chat query, if any.
 
@@ -1195,6 +1221,9 @@ def _run_daemon(smoke_test: bool = False) -> None:
     voice_thread.start()
     _global_voice_listener = voice_thread
 
+    # The user's own phone, through his Telegram bot
+    phone = _start_phone(db, cfg)
+
     # Initialize dictation engine (hold-to-dictate)
     dictation = None
     if bool(getattr(cfg, "dictation_enabled", True)):
@@ -1400,6 +1429,9 @@ def _run_daemon(smoke_test: bool = False) -> None:
         request_stop()
         print("🔄 Daemon shutting down - saving memory...", flush=True)
         debug_log("daemon finally block starting - performing cleanup", "jarvis")
+
+        if phone is not None:
+            phone.stop()
 
         # Clean shutdown - stop dictation first
         if dictation is not None:

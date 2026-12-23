@@ -32,6 +32,8 @@ pygame>=2.1.0
 faiss-cpu>=1.7.4
 
 # DXS edition: per-application volume through the Windows audio session API
+websocket-client==1.9.2
+youtube-transcript-api==1.2.6
 pycaw==20260927; sys_platform == "win32"
 comtypes>=1.4.0; sys_platform == "win32"
 # and the video playing in the browser, from the media sessions of Windows

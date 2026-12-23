@@ -64,6 +64,24 @@ A ilha é uma gota de vidro escuro que flutua no topo, com a esfera do Jarvis, a
 - **Pingo**: o bichinho da ilha. Dorme à noite, dança com a música e pula quando você clica nele. "Esconde o Pingo" tira ele.
 - **Abertura DXS**: toca na primeira vez que o Jarvis liga no dia. Um clique pula. "Mostra a abertura" repete.
 
+### Vídeo, jogo e live
+
+- **Vídeo e música**: começou um vídeo, o Spotify para. Acabou, a música volta. Se você der play por cima, ele deixa os dois. E o som baixa enquanto o Jarvis fala ou te ouve.
+- **Desligar no fim**: "desliga o PC quando esse vídeo acabar". Um minuto antes a ilha avisa, com **Cancelar**. Também "desliga o PC em 30 minutos" e "cancela o desligamento".
+- **Marca esse momento**: guarda o vídeo e o minuto. "Meus momentos" abre no ponto certo.
+- **Resume esse vídeo**: lê a legenda do YouTube e resume. Vídeo sem legenda ele avisa que não dá.
+- **Letra em clipe**: se o título do vídeo for "artista - música", a letra aparece também.
+- **Gols**: "meu time é o Corinthians". A ilha comemora cada gol. "Placar" mostra o jogo de hoje.
+- **Steam**: "me avisa quando o Forza baixar de preço", "quanto tá o Forza na Steam", "jogos vigiados".
+- **OBS**: "vai pra cena jogo", "clipa isso", "começa a gravar", "muta o microfone", "como tá a live". Entrar ao vivo e encerrar pedem um clique. Precisa ligar uma vez no OBS: **Ferramentas, Configurações do servidor WebSocket, Ativar**. Pro clipe, também **Configurações, Saída, Buffer de replay**.
+- **Chat na tela**: "meu canal da Kick é Fulano" e depois "mostra o chat". Vale pra Kick, Twitch e YouTube.
+- **Alertas da live**: "liga os alertas da live" e cola o JWT Token do StreamElements. Novo seguidor, inscrito e doação aparecem na ilha.
+- **FPS**: "mostra o FPS". Precisa do MSI Afterburner aberto, com o RivaTuner.
+
+### Celular
+
+"Liga o celular" mostra o passo a passo: você cria um bot seu no Telegram, de graça, cola a chave na ilha e manda pro bot o código que aparecer. Só o seu celular é atendido, e só com o PC ligado. O que passa por ali passa pelo Telegram, então O.S. e senha do Wi-Fi ele só faz no PC. A chave do bot e o token da live ficam só neste PC: não mande pra ninguém.
+
 Tudo isso liga e desliga em **Configurações**, no painel.
 
 ## Painel DXS

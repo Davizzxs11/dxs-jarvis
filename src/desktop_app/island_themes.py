@@ -190,6 +190,11 @@ def _confetti(p: QPainter, rect: QRectF, t: float, strength: float, colours=CONF
         p.restore()
 
 
+def party(p: QPainter, rect: QRectF, t: float, colours) -> None:
+    """Confetti for good news, over any theme."""
+    _confetti(p, rect, t * 2.2, 0.85, colours)
+
+
 def _green_party(p: QPainter, rect: QRectF, t: float, strength: float) -> None:
     _confetti(p, rect, t, strength * 0.8, CONFETTI["copa"])
     radius = 5.0 if rect.height() < 70 else 8.0  # a ball crosses the floor, bouncing

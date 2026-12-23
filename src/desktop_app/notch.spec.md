@@ -110,7 +110,8 @@ With `dxs_lyrics` on and Spotify connected, the music drop stretches to the line
 being sung, lit up as it goes, on one row or two smaller ones. Without a line it
 rests with the equaliser. Lines come from LRCLIB (an open, self-hostable
 database): exact match first, then a search accepted only within 3 seconds of
-the song's length. Only title, artist and length are sent, lines stay in memory.
+the song's length. A video titled "artist - song" has its lyrics too
+(`video_extras.song_of`). Only title, artist and length are sent, lines stay in memory.
 
 ## Beyond talking (`island_helper.py`, `jarvis/reply/quick_life.py`)
 
@@ -170,6 +171,49 @@ Parsed before the LLM, after the requests above.
   start of the day, never over a full screen, skipped by a click or key.
 
 A failure in any of them is told in the island and never ends the app.
+
+### Around the PC (`island_world.py`, `jarvis/reply/quick_world.py`)
+
+Parsed before the tools. `IslandWorld` hears the island (`video_seen`,
+`state_seen`, `front_seen`) and keeps the watchers; each is off without
+something to watch.
+
+- **Music and video** (`dxs_video_pauses_music`): after two looks at a playing
+  video Spotify's own media session is paused, and resumed two looks after the
+  video stops, only when Jarvis paused it. Music started over the video wins.
+- **Quieter** (`dxs_duck`): Spotify and the video's program go to 35% while
+  Jarvis speaks, listens or takes dictation. `SoundKeeper` keeps the levels in
+  `som.json` until they are given back, so a crash does not leave them low, and
+  a level changed by the user meanwhile is respected.
+- **Turning off**: always a minute ahead, with Cancelar. "Quando esse vídeo
+  acabar" means the end of that title; another title counts at once near the
+  end, otherwise only after 90 s, because ads change the title.
+- **Moments** are notes of kind `momento`; one opens the YouTube page at its
+  minute. **Summary**: the page is found by title, channel and length, then its
+  captions go to the hosted model (`docs/llm_contexts.md` 15f).
+- **Match** (`live_score.py`, `dxs_score`, `dxs_team`): every 45 s during a
+  match, up to an hour apart otherwise. The first look is never news. A goal of
+  the team is told even in a silent scene.
+- **Steam** (`steam_watch.py`, `steam.json`): prices every six hours.
+- **OBS** (`obs_client.py`): only on 127.0.0.1, with the port and password OBS
+  itself keeps. Starting and ending the live wait for a click; scenes, clips,
+  recording and the microphone do not. On the air, the bar shows a red light and
+  the time.
+- **Chat** (`live_chat.py`): the popout pages of Kick, Twitch and YouTube in one
+  floating window with a profile of its own. No page is changed or scripted.
+- **Alerts** (`stream_events.py`, `dxs_se_token`): the user's own StreamElements
+  activities. The token is typed hidden, stays in the config and is not logged.
+- **FPS** (`game_fps.py`, `dxs_fps`): read from RivaTuner's shared memory for
+  the program in front in full screen; without it there is no number.
+
+### Phone (`jarvis/utils/phone_bot.py`, daemon)
+
+A Telegram bot of the user's own, polled by the daemon. The key is typed in the
+island; one private chat is paired by a six digit code with five tries, and
+nobody else is answered. Messages go through the same engine as the typed chat.
+What was sent while the PC was off is dropped. Work orders and the Wi-Fi
+password are refused there. The address of the API holds the key, so errors log
+only their kind.
 
 While a work order sheet is open none of these replaces it, and an answer that
 arrives after its sheet was closed is dropped.

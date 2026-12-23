@@ -269,6 +269,14 @@ def try_quick_command(text: str, cfg, *, backend=None,
         from ..utils.windows_pc import get_pc_backend
 
         return run_life(request, cfg, backend or get_pc_backend(), tell_island, save_choice)
+    from .quick_world import parse_world, run_world
+
+    world = parse_world(text)
+    if world is not None:
+        from ..dxs import save_choice, tell_island
+        from ..utils.windows_pc import get_pc_backend
+
+        return run_world(world, cfg, backend or get_pc_backend(), tell_island, save_choice)
     from .quick_tools import parse_tool, run_tool
 
     tool = parse_tool(text)

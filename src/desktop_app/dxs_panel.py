@@ -2622,7 +2622,9 @@ class SettingsPage(Page):
         manner.layout().addSpacing(6)
         for icon, text, tones, tool in (("check", "Minhas conquistas", ("#ffd166", "#ffb224"), "trophies"),
                                         ("spark", "Retrospectiva do mês", COLOURS["music"], "recap"),
-                                        ("broom", "Faxina no PC", COLOURS["reminders"], "broom")):
+                                        ("broom", "Faxina no PC", COLOURS["reminders"], "broom"),
+                                        ("chat", "Ligar o celular", ("#38bdf8", "#1583e0"), "phone"),
+                                        ("heart", "Alertas da live", ("#ff5c6e", "#d91c3c"), "alerts")):
             row = ActionRow(icon, text, *tones)
             row.clicked.connect(lambda t=tool: self.panel.hooks.call("island_tool", t))
             manner.layout().addWidget(row)
@@ -2634,6 +2636,10 @@ class SettingsPage(Page):
                 ("dxs_notices", "Avisar calor, chuva e downloads", "Te aviso quando precisar", "Sem avisos meus"),
                 ("dxs_copy_help", "Ajudar com o que eu copio", "Copiou um texto, eu apareço", "Não apareço mais quando você copia"),
                 ("dxs_video", "Acompanhar o vídeo", "A ilha segue o vídeo do navegador", "Não sigo mais o vídeo"),
+                ("dxs_video_pauses_music", "Vídeo pausa a música", "O Spotify espera o vídeo acabar", "Vídeo e música juntos"),
+                ("dxs_duck", "Abaixar o som quando eu falo", "Abaixo o som pra você me ouvir", "Não mexo mais no som"),
+                ("dxs_score", "Gols do meu time", "Te aviso de cada gol", "Sem avisos de gol"),
+                ("dxs_fps", "FPS no jogo", "Precisa do RivaTuner aberto", "Sem FPS na ilha"),
                 ("dxs_video_fullscreen", "Ficar no vídeo em tela cheia", "Fico por cima do vídeo, bem de leve", "Sumo em qualquer tela cheia"),
                 ("dxs_pet", "Pingo na ilha", "O Pingo tá na ilha", "O Pingo foi descansar"),
                 ("dxs_beat", "Ilha na batida da música", "A ilha segue o som do Spotify", "Ilha sem batida"),

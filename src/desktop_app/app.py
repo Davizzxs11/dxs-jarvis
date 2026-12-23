@@ -2442,7 +2442,7 @@ class JarvisSystemTray:
             self.island_helper = IslandHelper(
                 lambda: getattr(self, "notch_window", None), load_settings, get_pc_backend(),
                 busy=lambda: bool(getattr(self, "order_desk", None) is not None and self.order_desk.active),
-                log=self._log_panel_exchange, open_page=self.open_dxs_panel)
+                log=self._log_panel_exchange, open_page=self.open_dxs_panel, restart=self._restart_jarvis)
         self._apply_island_choices()
         self._maybe_open_with_style()
 
@@ -2479,7 +2479,7 @@ class JarvisSystemTray:
         helper, panel = getattr(self, "island_helper", None), getattr(self, "dxs_panel", None)
         if helper is None or not isinstance(request, dict):
             return
-        if panel is not None and panel.isVisible() and request.get("action") not in ("theme", "scene", "choices", "colour", "ocr"):
+        if panel is not None and panel.isVisible() and request.get("action") not in ("theme", "scene", "choices", "colour", "ocr", "power", "after_video", "chat_on", "chat_off"):
             panel.close_panel()
             QTimer.singleShot(450, lambda: helper.handle(request))  # the panel folds away first
             return

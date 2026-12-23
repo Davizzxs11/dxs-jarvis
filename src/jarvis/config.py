@@ -324,6 +324,17 @@ class Settings:
     dxs_leave_time: str
     dxs_copy_help: bool
     dxs_lyrics: bool
+    dxs_video_pauses_music: bool
+    dxs_duck: bool
+    dxs_score: bool
+    dxs_fps: bool
+    dxs_kick: str
+    dxs_twitch: str
+    dxs_youtube: str
+    dxs_se_token: str
+    dxs_phone_key: str
+    dxs_phone_chat: str
+    dxs_phone_code: str
     dxs_pet: bool
     dxs_video: bool
     dxs_video_fullscreen: bool
@@ -785,6 +796,17 @@ def get_default_config() -> Dict[str, Any]:
         "dxs_lyrics": True,  # Synced lyrics in the island while Spotify plays
         "dxs_video": True,  # The island follows the video playing in the browser
         "dxs_video_fullscreen": True,  # and stays, faint, over a video in full screen (games still hide it)
+        "dxs_video_pauses_music": True,  # Spotify waits while a video plays
+        "dxs_duck": True,  # Music and video go lower while Jarvis speaks or listens
+        "dxs_score": True,  # Goals of dxs_team in the island
+        "dxs_fps": False,  # FPS of the game in the island (needs RivaTuner running)
+        "dxs_kick": "",  # Channels, for the chat of the live
+        "dxs_twitch": "",
+        "dxs_youtube": "",
+        "dxs_se_token": "",  # StreamElements token of the user, for new followers
+        "dxs_phone_key": "",  # Key of the user's own Telegram bot
+        "dxs_phone_chat": "",  # The one paired phone
+        "dxs_phone_code": "",  # Code shown while pairing
         "dxs_pet": True,  # Pingo, the little creature that lives in the island
         "dxs_beat": True,  # The island follows how loud the music is
         "dxs_opening": True,  # The DXS opening, on the first start of the day
@@ -1173,6 +1195,17 @@ def load_settings() -> Settings:
         dxs_lyrics=bool(merged.get("dxs_lyrics", True)),
         dxs_video=bool(merged.get("dxs_video", True)),
         dxs_video_fullscreen=bool(merged.get("dxs_video_fullscreen", True)),
+        dxs_video_pauses_music=bool(merged.get("dxs_video_pauses_music", True)),
+        dxs_duck=bool(merged.get("dxs_duck", True)),
+        dxs_score=bool(merged.get("dxs_score", True)),
+        dxs_fps=bool(merged.get("dxs_fps", False)),
+        dxs_kick=str(merged.get("dxs_kick", "") or "").strip().lstrip("@")[:40],
+        dxs_twitch=str(merged.get("dxs_twitch", "") or "").strip().lstrip("@")[:40],
+        dxs_youtube=str(merged.get("dxs_youtube", "") or "").strip().lstrip("@")[:60],
+        dxs_se_token=str(merged.get("dxs_se_token", "") or "").strip(),
+        dxs_phone_key=str(merged.get("dxs_phone_key", "") or "").strip(),
+        dxs_phone_chat=str(merged.get("dxs_phone_chat", "") or "").strip(),
+        dxs_phone_code=str(merged.get("dxs_phone_code", "") or "").strip(),
         dxs_pet=bool(merged.get("dxs_pet", True)),
         dxs_beat=bool(merged.get("dxs_beat", True)),
         dxs_opening=bool(merged.get("dxs_opening", True)),

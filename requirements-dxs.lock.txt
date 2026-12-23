@@ -55,6 +55,8 @@ ctranslate2==4.9.4
     # via faster-whisper
 curl-cffi==0.16.3
     # via -r /tmp/req-dxs.txt
+defusedxml==0.7.1
+    # via youtube-transcript-api
 faiss-cpu==1.16.1
     # via -r /tmp/req-dxs.txt
 faster-whisper==1.2.1
@@ -288,6 +290,8 @@ uvicorn==0.58.0
     # via mcp
 webrtcvad-wheels==2.0.14
     # via -r /tmp/req-dxs.txt
+websocket-client==1.9.2
+    # via -r /tmp/req-dxs.txt
 werkzeug==3.1.9
     # via flask
 winrt-runtime==3.2.1
@@ -302,3 +306,5 @@ winrt-windows-storage-streams==3.2.1
     # via -r /tmp/req-dxs.txt
 yarl==1.25.1
     # via aiohttp
+youtube-transcript-api==1.2.6
+    # via -r /tmp/req-dxs.txt

@@ -27,6 +27,7 @@ from desktop_app import island_art as art
 from desktop_app.dxs_ui import start_painting
 from desktop_app.island_art import alpha
 from desktop_app.island_tools import IslandTools
+from desktop_app.island_world import IslandWorld
 from desktop_app.notch import Tip, elide
 from desktop_app.order_sheet import WIDTH, OrderSheet
 
@@ -150,7 +151,7 @@ class IslandHelper(QObject):
 
     def __init__(self, notch: Callable[[], Any], settings: Callable[[], Any], pc, *, busy: Callable[[], bool] = lambda: False,
                  log: Callable[[str, str], None] = lambda heard, reply: None, open_page: Callable[[str], None] = lambda page: None,
-                 grab: Callable[[Any], Optional[QPixmap]] = grab_window, parent=None):
+                 grab: Callable[[Any], Optional[QPixmap]] = grab_window, restart: Callable[[], None] = lambda: None, parent=None):
         super().__init__(parent)
         self.notch, self.settings, self.pc, self.busy, self.log, self.open_page, self.grab = notch, settings, pc, busy, log, open_page, grab
         self.quiet = False                       # a scene asked for silence
@@ -163,6 +164,8 @@ class IslandHelper(QObject):
         self._on_pick: Optional[Callable[[int], None]] = None
         self._on_second: Optional[Callable[[], None]] = None
         self.tools = IslandTools(self)
+        self.world = IslandWorld(self, restart)
+        self._attached = False
         self._question, self._last_copy = "", ""
         self._ticks = 0
         self._away = QTimer(self)                # both go away with the helper
@@ -185,6 +188,10 @@ class IslandHelper(QObject):
             notch.lyrics_on = bool(cfg.dxs_lyrics)
             notch.set_theme(cfg.dxs_island_theme)
             notch.video_on, notch.video_in_fullscreen = bool(cfg.dxs_video), bool(cfg.dxs_video_fullscreen)
+            if not self._attached:
+                self._attached = True
+                self.world.attach()
+            self.world.configure(cfg)
             notch.pet_on, notch.beat_on = bool(cfg.dxs_pet), bool(cfg.dxs_beat)
         if not self._watch_timer.isActive():
             self._watch_timer.start()
@@ -198,6 +205,7 @@ class IslandHelper(QObject):
     def finish(self) -> None:
         """Before the app ends: no worker may outlive its owner."""
         self._watch_timer.stop()
+        self.world.finish()
         for job in self._jobs:
             job.wait(2000)
 
@@ -244,7 +252,7 @@ class IslandHelper(QObject):
 
     def _handle(self, request: dict) -> None:
         action = request.get("action")
-        tool = self.tools.handles(str(action))
+        tool = self.tools.handles(str(action)) or self.world.handles(str(action))
         if tool is not None:
             tool(request)
         elif action == "choices":

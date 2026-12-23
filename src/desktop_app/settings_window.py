@@ -164,6 +164,21 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("dxs_copy_help", "Ajuda com o que eu copio",
       "Oferece traduzir, resumir ou responder. O texto só vai pra IA quando você clica",
       "dxs", "bool")
+    f("dxs_video_pauses_music", "Vídeo pausa a música",
+      "Começou um vídeo, o Spotify para. Acabou, a música volta",
+      "dxs", "bool")
+    f("dxs_duck", "Abaixar o som quando o Jarvis fala",
+      "Música e vídeo ficam mais baixos enquanto ele fala ou te ouve",
+      "dxs", "bool")
+    f("dxs_score", "Gols do meu time",
+      "Mostra na ilha cada gol do time escolhido em Seu time",
+      "dxs", "bool")
+    f("dxs_fps", "FPS no jogo",
+      "Mostra o FPS na ilha durante o jogo. Precisa do RivaTuner, que vem com o MSI Afterburner, aberto",
+      "dxs", "bool")
+    f("dxs_kick", "Canal da Kick", "Usado no chat da live", "dxs", "str")
+    f("dxs_twitch", "Canal da Twitch", "Usado no chat da live", "dxs", "str")
+    f("dxs_youtube", "Canal do YouTube", "O @ do canal, usado no chat da live", "dxs", "str")
     f("dxs_video", "Acompanhar o vídeo",
       "A ilha mostra e segue o vídeo que está tocando no navegador",
       "dxs", "bool")

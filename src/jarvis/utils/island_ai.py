@@ -115,6 +115,21 @@ def create_for_video(cfg: Any, what: str, about: str, direct: Optional[Callable]
     return _clean(direct(f"{VIDEO_PROMPTS[what]} {_TEXT_RULES}", f"<texto>\n{topic}\n</texto>")) or NO_ANSWER
 
 
+SUMMARY_PROMPT = ("Você recebe a legenda de um vídeo que o usuário está vendo. Pode ser automática e ter erros. Resuma em português do Brasil: uma frase com o "
+                  "assunto e depois o que importa, em até 6 frases curtas de texto corrido, na ordem do vídeo. Só use o que está na legenda.")
+
+
+def summarise_video(cfg: Any, title: str, text: str, direct: Optional[Callable] = None) -> str:
+    """What a video says, from its captions."""
+    if direct is None:
+        from ..llm import Tier, get_llm_backend, resolve_model
+
+        backend, model = get_llm_backend(cfg), resolve_model(cfg, Tier.CHAT)
+        direct = lambda system, user: backend.direct(model, system, user, timeout_sec=60.0)  # noqa: E731
+    fenced = f"Título: {title}\n\n{text}".replace("</texto>", "")
+    return _clean(direct(f"{SUMMARY_PROMPT} {_TEXT_RULES}", f"<texto>\n{fenced}\n</texto>")) or NO_ANSWER
+
+
 def worth_offering(text: str) -> bool:
     """A sentence or more of prose: not a link, a path, a number, code or a whole book."""
     text = (text or "").strip()

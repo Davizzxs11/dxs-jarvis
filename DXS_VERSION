@@ -1,5 +1,7 @@
-1.16.0
-- A ilha acompanha o video do navegador: titulo, canal, capa, cores, som e quanto falta.
-- Botoes de voltar e avancar 10 segundos, "pausa o video", "volta 30 segundos", "que video e esse?".
-- Em video de tela cheia ela fica bem de leve. Em jogo continua sumindo.
-- Essa versao baixa uma peca pequena (menos de 1 MB) na primeira vez que abrir.
+1.17.0
+- Comecou um video, o Spotify para. Acabou, a musica volta. E o som baixa quando o Jarvis fala.
+- "resume esse video", "marca esse momento", "desliga o pc quando esse video acabar", letra em clipe.
+- Gol do seu time na ilha e aviso quando um jogo baixar na Steam.
+- Live: cena do OBS por voz, clipe, chat na tela, tempo ao vivo e novo seguidor. FPS no jogo.
+- Celular: fala com o Jarvis pelo Telegram. "liga o celular" mostra o passo a passo.
+- Essa versao baixa pecas pequenas na primeira vez que abrir.

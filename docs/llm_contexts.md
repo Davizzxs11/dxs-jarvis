@@ -339,6 +339,15 @@ requests do not supply this event.
 - **Output**: plain text shown in the island; kept in the local ideas only when the user presses Guardar.
 - **Limits**: one call, 45s timeout, temperature 0.9.
 
+## 15f. Island: summary of the video (on demand)
+
+- **File**: [src/jarvis/utils/island_ai.py](src/jarvis/utils/island_ai.py), `summarise_video()`.
+- **Trigger**: the user asks to summarise the video that is playing.
+- **Model / gating**: `Tier.CHAT` through `get_llm_backend`. Off the UI thread. Not called when the video has no captions.
+- **Inputs**: `SUMMARY_PROMPT` plus the title and the public captions, fenced in `<texto>`, shortened by `video_extras.shorten()`. No memory or dialogue.
+- **Output**: plain text shown in the island with Copiar; not stored.
+- **Limits**: one call, 60s timeout.
+
 ---
 
 ## Frequency / Size Summary
@@ -365,6 +374,7 @@ requests do not supply this event.
 | 15c | Look at the screen | 0 (on demand) | user click | image-reading model |
 | 15d | Copied text help | 0 (on demand) | user click | LARGE (CHAT tier) |
 | 15e | Video ideas and titles | 0 (on demand) | user request | LARGE (CHAT tier) |
+| 15f | Summary of the video | 0 (on demand) | user request | LARGE (CHAT tier) |
 
 ## Size-aware auto switches
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import time as _time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional
 
@@ -28,6 +28,7 @@ from jarvis.debug import debug_log
 from jarvis.utils.briefing import date_spoken
 from jarvis.utils.lyrics import LyricBook, line_at
 from jarvis.utils.scenes import theme_for
+from jarvis.utils.video_extras import clock, song_of
 from desktop_app import island_art as art
 from desktop_app import island_pet as pet
 from desktop_app import island_themes as themes
@@ -192,6 +193,7 @@ class Tip:
     buttons: tuple = ()                                   # (key, label), the first one stands out
     act: Optional[Callable[[str], None]] = None           # called with the key of the button
     left: float = TIP_SECONDS                             # counts only while it can be read
+    party: tuple = ()                                     # colours of confetti, for good news
 
 
 # ── background workers ──────────────────────────────────────────────────
@@ -410,7 +412,10 @@ class ReminderWatcher(QObject):
 class NotchWindow(QWidget):
     """The floating island: one drop, two while music plays."""
 
-    MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order", "tip")
+    MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order", "tip", "fps")
+    video_seen = pyqtSignal(object)        # media_sessions.Video or None, at every look
+    state_seen = pyqtSignal(object)        # the JarvisState, when it changes
+    front_seen = pyqtSignal(str, bool)     # program in front of a full screen ("" otherwise), full screen
 
     def __init__(self, accent: str = "#8b5cf6", hide_in_fullscreen: bool = True,
                  reminder_watcher: Optional[ReminderWatcher] = None, parent=None):
@@ -483,6 +488,9 @@ class NotchWindow(QWidget):
         self._video_last = False                           # the video was the last thing playing
         self._video_worker: Optional[_VideoWorker] = None
         self._over_video = False                           # staying over a video in full screen
+        self.fps_text = ""                                 # shown alone over a game while there is a number
+        self._over_game = False
+        self.live_since: Optional[float] = None            # on the air since (monotonic)
         self._last_song = ""
         self._announce_until = 0.0
         self._weather: Optional[dict] = None
@@ -799,6 +807,8 @@ class NotchWindow(QWidget):
             return "order"
         if self._panel_open:
             return "bar"
+        if self._over_game and self.fps_text:
+            return "fps"
         if self._tips and not self._composing() and not self._reply_active() and self._state not in _VOICE_STATES + _BUSY_STATES:
             return "tip"
         if (self._hovered and not self._hover_blocked) or self._composing():
@@ -821,7 +831,12 @@ class NotchWindow(QWidget):
         width = 14 + 24 + 10 + art.clock_width(sans(17, Weight.Bold)) + 16
         if self._weather and self._weather.get("temp") is not None:
             width += 8 + 20 + 5 + art.text_width(self._temperature(), sans(15, Weight.DemiBold))
+        if self.live_since is not None:
+            width += 24 + art.text_width(self._live_text(), sans(14, Weight.Bold))
         return width + (PET_W if self.pet_on else 0)
+
+    def _live_text(self) -> str:
+        return clock(int((_time.monotonic() - (self.live_since or 0)) * 1000))
 
     def _temperature(self) -> str:
         return f"{round(float(self._weather['temp']))}°"
@@ -835,7 +850,7 @@ class NotchWindow(QWidget):
     # ── lyrics ───────────────────────────────────────────────────────
     def _ask_lyrics(self) -> None:
         """Look the song up once; a failed connection is tried again a minute later."""
-        info = self._api_music
+        info = self._sung()
         if not self.lyrics_on or info is None or not info.playing or not info.duration_ms:
             return
         song, now = (info.title, info.artist), _time.monotonic()
@@ -846,11 +861,17 @@ class NotchWindow(QWidget):
         self._lyric_worker = _LyricWorker(self._book, info)
         self._lyric_worker.start()
 
+    def _sung(self) -> Optional[MusicInfo]:
+        """The song with lyrics to follow: Spotify's, or the one in the title of a music clip."""
+        if not self._shows_video():
+            return self._api_music
+        song = song_of(self._video.title, self._video.artist)
+        return replace(self._video, title=song[1], artist=song[0]) if song else None
+
     def _lyric(self) -> Optional[dict]:
         """The line being sung: its rows, how much has passed, how long it is on and the rows before it."""
-        info = self._api_music
-        if (not self.lyrics_on or info is None or not info.playing or self._shows_video()
-                or _time.monotonic() < self._announce_until):
+        info = self._sung()
+        if not self.lyrics_on or info is None or not info.playing or _time.monotonic() < self._announce_until:
             return None
         lines = self._book.known(info.title, info.artist)
         if not lines:
@@ -884,6 +905,8 @@ class NotchWindow(QWidget):
             size, radius = (self._sheet.width(), self._sheet.height()), 34
         elif mode == "panel":
             size, radius = (PANEL_W, self._panel_height()), 34
+        elif mode == "fps":
+            size, radius = (34 + art.text_width(self.fps_text, sans(14, Weight.Bold)), 28), 14
         elif mode == "tip":
             rows = len(self._tip_lines())
             size, radius = (REPLY_W, 50 + 19 * rows + (46 if self._tips[0].buttons else 2)), 32
@@ -1103,7 +1126,9 @@ class NotchWindow(QWidget):
     def advance(self, dt: float) -> None:
         """One animation step (springs, fades, expiry of alerts and replies)."""
         now = _time.monotonic()
-        self._state = self._state_manager.state
+        state, self._state = self._state, self._state_manager.state
+        if state != self._state:
+            self.state_seen.emit(self._state)
         if self._alert_text and not self._alert_active():
             self._alert_text = None
         if self._pending is not None and now >= self._pending["until"]:
@@ -1215,7 +1240,9 @@ class NotchWindow(QWidget):
         watching = bool(fullscreen and self.video_in_fullscreen and self._video_plays() and self._video.program
                         and self._video.program in front.replace("/", "\\").rsplit("\\", 1)[-1].lower())
         self._over_video = watching
-        suppress = bool(fullscreen and self.hide_in_fullscreen and not busy and not watching)
+        self._over_game = bool(fullscreen and not watching and self.fps_text and not busy)
+        self.front_seen.emit("" if watching else front, bool(fullscreen))
+        suppress = bool(fullscreen and self.hide_in_fullscreen and not busy and not watching and not self._over_game)
         if suppress != self._suppressed_by_fullscreen:
             self._suppressed_by_fullscreen = suppress
             if suppress:
@@ -1266,6 +1293,7 @@ class NotchWindow(QWidget):
 
     def _on_video(self, video, picture) -> None:
         """What the worker read: a ``media_sessions.Video`` or None."""
+        self.video_seen.emit(video)
         song = (self._api_music is not None and self._api_music.playing) or bool(self._track)
         if video is None or not self.video_on:
             self._video, self._video_last = None, False
@@ -1278,6 +1306,7 @@ class NotchWindow(QWidget):
         elif self._video_cover.key != key:
             self._video_cover = Cover()
         self._notice_song()
+        self._ask_lyrics()
 
     def _poll_spotify(self) -> None:
         if self._spotify_worker is not None and self._spotify_worker.isRunning():
@@ -1357,12 +1386,14 @@ class NotchWindow(QWidget):
         opened = self._mix["panel"]
         light = 0.2 + (0.22 + 0.3 * self._beat) * self._playing + 0.4 * self._energy + 0.12 * opened
         art.aurora(p, main, [QColor(AMBER), QColor("#ff7a3d")] if self._mix["alert"] > 0.5 else colours, t, light)
+        if self._mix["tip"] > 0.3 and self._tips and self._tips[0].party:
+            themes.party(p, main, t, self._tips[0].party)
         themes.inside(p, theme, main, t, 1.0 - 0.45 * (1.0 - self._mix["bar"]))
         if self._near and self._mouse is not None:
             art.glow(p, self._light, 150, QColor("#ffffff"), 0.1)
         painters = {"bar": self._paint_bar, "voice": self._paint_voice, "think": self._paint_think,
                     "reply": self._paint_reply, "alert": self._paint_alert, "panel": self._paint_panel,
-                    "tip": self._paint_tip, "order": lambda *_: None}  # the sheet is a widget of its own
+                    "tip": self._paint_tip, "fps": self._paint_fps, "order": lambda *_: None}  # the sheet is a widget of its own
         for mode, amount in self._mix.items():
             if amount > 0.01:
                 p.save()
@@ -1416,8 +1447,24 @@ class NotchWindow(QWidget):
             p.setFont(sans(15, Weight.DemiBold))
             p.setPen(alpha(INK, 0.82))
             p.drawText(QPointF(x + 33, middle + 5.4), self._temperature())
+        right = rect.center().x() + self._bar_width() / 2
         if self.pet_on:
-            self._paint_pet(p, QPointF(rect.center().x() + self._bar_width() / 2 - 27, rect.top() + 34), 1.0, t)
+            self._paint_pet(p, QPointF(right - 27, rect.top() + 34), 1.0, t)
+        if self.live_since is not None:  # on the air: a red light that breathes and the time
+            text, font = self._live_text(), sans(14, Weight.Bold)
+            x = right - (PET_W if self.pet_on else 0) - 14 - art.text_width(text, font)
+            art.glow(p, QPointF(x - 10, middle), 11, QColor("#ff2d46"), 0.45 + 0.35 * math.sin(t * 3))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#ff2d46"))
+            p.drawEllipse(QPointF(x - 10, middle), 4, 4)
+            p.setFont(font)
+            p.setPen(QColor(INK))
+            p.drawText(QPointF(x, middle + 5), text)
+
+    def _paint_fps(self, p: QPainter, rect: QRectF, t: float) -> None:
+        p.setFont(sans(14, Weight.Bold))
+        p.setPen(QColor(INK))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.fps_text)
 
     def _paint_drop(self, p: QPainter, rect: QRectF, colours: List[QColor], t: float) -> None:
         info = self._music_info()

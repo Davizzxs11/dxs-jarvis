@@ -152,6 +152,13 @@ class PcBackend:
         """A function that tells how loud the program sounds now, 0 to 1. Call both on the same thread."""
         return lambda: None
 
+    def duck(self, programs: List[str], factor: float) -> List[list]:
+        """Lower the sound of the programs; returns what ``unduck`` needs: [process, before, after]."""
+        return []
+
+    def unduck(self, lowered: List[list]) -> None:
+        """Give the sound back, unless the user changed it meanwhile."""
+
     def recycle(self, paths: List[str]) -> int:
         """Send files to the recycle bin; returns how many are gone."""
         return 0
@@ -599,6 +606,30 @@ class WindowsPcBackend(PcBackend):
             return max((float(meter.GetPeakValue()) for meter in found["meters"]), default=None)
 
         return level
+
+    @staticmethod
+    def _sound_sessions():
+        import comtypes
+        from pycaw.pycaw import AudioUtilities
+
+        comtypes.CoInitialize()
+        return [s for s in AudioUtilities.GetAllSessions() if s.Process is not None]
+
+    def duck(self, programs: List[str], factor: float) -> List[list]:
+        lowered = []
+        for session in self._sound_sessions():
+            if any(stem and stem in normalise_name(session.Process.name()) for stem in programs):
+                before = float(session.SimpleAudioVolume.GetMasterVolume())
+                session.SimpleAudioVolume.SetMasterVolume(before * factor, None)
+                lowered.append([session.ProcessId, before, before * factor])
+        return lowered
+
+    def unduck(self, lowered: List[list]) -> None:
+        known = {process: (before, after) for process, before, after in lowered}
+        for session in self._sound_sessions():
+            before, after = known.get(session.ProcessId, (0.0, -1.0))
+            if abs(float(session.SimpleAudioVolume.GetMasterVolume()) - after) < 0.02:
+                session.SimpleAudioVolume.SetMasterVolume(before, None)
 
     def recycle(self, paths: List[str]) -> int:
         import ctypes
