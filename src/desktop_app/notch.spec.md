@@ -143,13 +143,16 @@ generic actions (`consultar`, `listar`, `abrir`, `lancar`, `anotar`,
   "oficina de" mean the box). What was not said stays empty in the form.
 - **The bridge** listens on 127.0.0.1 only. Addresses start with a random key,
   and requests with a web `Origin` or a foreign `Host` are refused. A signed-in
-  page of the system long-polls for work and opens a background tab per
-  request, which answers and closes. Jarvis never sees the password.
+  page of the system long-polls for work and opens a tab per request, in front
+  because a hidden page nearly stops, which answers and closes. Jarvis never sees the password.
   Browsers nearly stop the timers of a hidden tab, so the script moves the ones
   of its working tab to a Worker. A request belongs to the one tab that took it;
   a page that is offered one says so at once (`abrindo`), otherwise it goes to
   another page. What is missing (install, update, sign in) is shown only when no
   page took the request for a few seconds, never while it is being done.
+  The browser allows six connections to one address, so waiting pages must not
+  use them up: one page waits at a time (a Web Lock in the script), and the
+  bridge sends the extra ones and the old scripts away at once (503).
 - **Loader and code**: the userscript manager installs only the part above
   `DXS-CODIGO`. That loader asks the bridge for the rest (`codigo.js`) whenever a
   page opens, and again when `dxs-codigo` changes, so new code needs neither an

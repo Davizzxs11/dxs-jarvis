@@ -150,16 +150,16 @@ class TestStuckRequests:
         made.finished.connect(lambda job, answer: made.answers.append(answer))
         return made, clock
 
-    def test_an_old_script_gets_no_work(self, timed):
-        bridge, clock = timed
+    def test_an_old_script_gets_no_work_and_holds_no_connection(self, timed):
+        bridge, _clock = timed
         job = bridge.submit("consultar", {})
-
-        def alive():
-            clock[0] += 30
-            return True
-
-        assert bridge._wait("2.2", alive) == {} and bridge.outdated and not bridge.connected
+        assert bridge._wait("2.2") is None and bridge.outdated and not bridge.connected
         assert bridge._wait("2.3") == {"id": job}
+
+    def test_only_a_few_pages_wait_at_once(self, timed):
+        bridge, _clock = timed
+        bridge._pollers = 2
+        assert bridge._wait("2.3") is None
 
     def test_an_old_page_can_still_open_a_new_one(self, timed):
         bridge, _clock = timed

@@ -33,6 +33,7 @@ PORT = 47631
 POLL_SECONDS = 25.0
 WRITES = ("encerrar", "executar", "abrir", "lancar", "anotar")
 READ_LIMIT, WRITE_LIMIT, PICKUP_LIMIT, WAIT_LIMIT = 60.0, 120.0, 20.0, 300.0
+MOST_PAGES = 2               # pages that may wait at the same time
 OFFER_LIMIT = 1.5            # a page that was closed or reloaded never says that it is opening the tab
 MAX_BODY = 512 * 1024
 CODE_MARK = "/* ==DXS-CODIGO== */"  # splits the private script: loader above, code below
@@ -259,21 +260,23 @@ class OrderBridge(QObject):
             self.connection_changed.emit(connected)
 
     # ── what the script asks (server threads) ────────────────────────
-    def _wait(self, version: str = "", alive: Callable[[], bool] = lambda: True, code: str = "") -> dict:
+    def _wait(self, version: str = "", alive: Callable[[], bool] = lambda: True, code: str = "") -> Optional[dict]:
+        """The next thing for a page to do. None sends it away for some seconds: the browser allows only
+        six connections to one address, and pages that wait here would hold up the ones that work."""
         end = self._now() + POLL_SECONDS
         source = self._source()
         with self._lock:
             if version and version != read_header(source, "dxs-versao"):
                 # An old loader gets no work, but it can open a page, where the updated one runs
                 self._old_contact = self._now()
-                while not self._stopping and self._now() < end and alive():
-                    if self._show:
-                        self._show = False
-                        return {"mostrar": True}
-                    self._lock.wait(1.0)
-                return {}
+                if self._show:
+                    self._show = False
+                    return {"mostrar": True}
+                return None
             if code and code != read_header(source, "dxs-codigo"):
                 return {"novo": True}
+            if self._pollers >= MOST_PAGES:
+                return None
             self._pollers += 1
             self.trouble = ""
             try:
@@ -377,6 +380,8 @@ class OrderBridge(QObject):
                     answer = bridge._answer(str(body.get("id") or ""), body.get("r"))
                 else:
                     return self._reply(404)
+                if answer is None:
+                    return self._reply(503)
                 self._reply(200, json.dumps(answer, ensure_ascii=False).encode("utf-8"))
 
         return Handler
