@@ -2479,7 +2479,7 @@ class JarvisSystemTray:
         helper, panel = getattr(self, "island_helper", None), getattr(self, "dxs_panel", None)
         if helper is None or not isinstance(request, dict):
             return
-        if panel is not None and panel.isVisible() and request.get("action") not in ("theme", "scene", "choices", "colour", "ocr", "power", "after_video", "chat_on", "chat_off"):
+        if panel is not None and panel.isVisible() and request.get("action") not in ("theme", "scene", "choices", "colour", "ocr", "power", "after_video", "chat_on", "chat_off", "ear"):
             panel.close_panel()
             QTimer.singleShot(450, lambda: helper.handle(request))  # the panel folds away first
             return
@@ -2879,6 +2879,9 @@ class JarvisSystemTray:
 
         if not self.is_listening:
             return "Desligado", COLORS["error"]
+        ear = self.island_helper.world.ear if getattr(self, "island_helper", None) is not None else "ready"
+        if ear in ("loading", "off"):
+            return ("Preparando a voz…", COLORS["warning"]) if ear == "loading" else ("Sem te ouvir", COLORS["error"])
         state = get_jarvis_state().state
         colour = {JarvisState.LISTENING: COLORS["accent_secondary"], JarvisState.THINKING: COLORS["warning"],
                   JarvisState.SPEAKING: COLORS["accent_secondary"]}.get(state, COLORS["success"])

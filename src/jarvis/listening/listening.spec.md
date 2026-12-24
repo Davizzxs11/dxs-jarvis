@@ -4,6 +4,16 @@ This document outlines the voice listening architecture. The system uses a **tra
 
 ## Architecture Overview
 
+### Speed and health shown to the user
+
+- Utterances keep every captured frame, voiced or not, up to 200 ms of the final silence. The utterance limit counts real time.
+- `whisper_language` fixes the language; empty detects it per utterance. Reading is greedy on a CPU and uses `whisper_beam_size` on a card, at temperature 0 only. A CPU uses at most eight threads.
+- With `whisper_adapt`, three sustained slow reads change to a smaller model for the session. After a CUDA failure the CPU takes over and the card is tried again every five minutes, between utterances.
+- With a full backlog the oldest utterance is dropped, never the latest.
+- The listener tells the desktop `loading`, `ready`, `off` (with a reason), `faint` and `light` through `tell_island("ear")`. The island and the panel never claim to listen while it is off.
+- `utils/voice_timings.py` writes the time of each step, never the words, to `logs/voz-tempos.log` when that folder exists.
+- A stop command ending in `!` counts only when said alone.
+
 ### Capture format and health
 
 The input stream tries mono at the configured sample rate. Unsupported channel
@@ -199,6 +209,8 @@ The intent judge receives full context and makes intelligent decisions:
 - Sees pre-wake-word context → can understand "...what do YOU think, Jarvis?"
 - Classifies current speech without rewriting it
 
+**Called by name:** When the name opens the sentence (one word of up to four letters may come before) or closes it, the speaker is calling. The request is accepted without the judge, so no network call stands between the call and the answer. A name in the middle of a sentence, a hot window without the name and speech over TTS still go to the judge.
+
 **Gating:** The judge is called only when there is an engagement signal — (a) a wake word was detected in the current utterance, (b) the utterance falls inside (or pending) a hot window, or (c) TTS is currently speaking. Pure ambient speech skips the judge entirely. This keeps the synchronous audio loop from blocking up to `intent_judge_timeout_sec` on every background utterance, which would otherwise freeze the UI when Ollama is slow or contended.
 
 **Alias normalisation:** Before the transcript is sent to the judge, every configured wake-word alias in each segment is replaced with the primary assistant name (case-insensitive, word-boundary-aware). Aliases are Whisper mishearings of the wake word (e.g. "Jervis", "Jaivis" for "Jarvis"); without this step the small judge model sees the alias, doesn't know it refers to the assistant, and can decide the user is addressing a different person. Detection and prompt alias replacement share the same complete-name boundary policy. The judge receives a canonically composed copy with literal assistant-name replacements; replacement strings are not regex templates. Normalisation happens at prompt-build time only; the raw transcript buffer is untouched.
@@ -302,6 +314,10 @@ While TTS is playing, echo rejection and stop commands are handled with fast tex
 - Exact prefix comparisons during and after TTS retain Unicode letters and numbers, normalise canonical composition and casing, and ignore surrounding punctuation. Unrelated non-Latin speech must not become an empty-token echo match.
 - Transcripts during TTS are flagged with `is_during_tts=true`
 - Intent judge uses this context to identify echo
+
+**When a request ends:** A request with words beyond the name is dispatched as soon as it is accepted. While speech is still being captured or read it waits for it, up to 2.5 s after the last accepted words and 6 s in all, so a sentence said in two breaths stays whole and a noisy room cannot hold it. One word before the name waits 1.2 s. The name alone waits `voice_collect_seconds` for the request. Accepting a request never discards speech already being captured.
+
+**Early sign:** After 900 ms of a sentence, outside a collection, a hot window and TTS, its beginning is read once. If it holds the name the desktop shows that Jarvis is listening before the sentence ends; the full transcript alone decides what is done. It is skipped while Whisper is busy or when the last read took over 0.7 s.
 
 **Request locale:** Query collection stores accepted text and the detected language of its latest accepted segment as one immutable value. Clearing collection returns that snapshot and resets both fields. Rejected recognition, TTS echo, interruption-only controls and rejected intent decisions cannot replace a pending request's locale. An accepted segment with unknown language records `None`, which lets tools use their normal locale fallback. Dispatch carries the snapshot's language explicitly through the shared query lock to the reply engine.
 

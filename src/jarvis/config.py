@@ -190,6 +190,9 @@ class Settings:
     whisper_backend: str  # "auto", "mlx", or "faster-whisper"
     whisper_device: str  # "cuda", "auto", or "cpu" (only for faster-whisper)
     whisper_compute_type: str
+    whisper_language: str
+    whisper_beam_size: int
+    whisper_adapt: bool
     whisper_min_confidence: float
     whisper_no_speech_threshold: float
     whisper_min_audio_duration: float
@@ -678,6 +681,9 @@ def get_default_config() -> Dict[str, Any]:
         "whisper_backend": "auto",  # "auto" (MLX on Apple Silicon, else faster-whisper), "mlx", or "faster-whisper"
         "whisper_device": "auto",  # "cuda" (recommended if available), "auto", or "cpu" (only for faster-whisper)
         "whisper_compute_type": "int8",
+        "whisper_language": "",  # Language spoken, such as "pt". Empty detects it in every sentence
+        "whisper_beam_size": 5,  # Fewer is faster; a CPU always uses 1
+        "whisper_adapt": False,  # Change to a smaller model by itself when speech is read too slowly
         "whisper_min_confidence": 0.3,  # Filter low-confidence segments (hallucinations)
         "whisper_no_speech_threshold": 0.5,  # Hard cutoff: reject segments where no_speech_prob >= this
         "whisper_min_audio_duration": 0.15,
@@ -1117,6 +1123,9 @@ def load_settings() -> Settings:
         whisper_backend=whisper_backend,
         whisper_device=whisper_device,
         whisper_compute_type=whisper_compute_type,
+        whisper_language=str(merged.get("whisper_language", "") or "").strip().lower(),
+        whisper_beam_size=max(1, min(10, int(merged.get("whisper_beam_size", 5) or 5))),
+        whisper_adapt=bool(merged.get("whisper_adapt", False)),
         whisper_min_confidence=whisper_min_confidence,
         whisper_no_speech_threshold=whisper_no_speech_threshold,
         whisper_min_audio_duration=whisper_min_audio_duration,

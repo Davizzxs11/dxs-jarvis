@@ -1217,6 +1217,7 @@ class TestLanguagePlumbingEndToEnd:
         listener._capture_pause_reset_pending = False
         listener._should_stop = False
         listener._clear_audio_buffers = Mock()
+        listener._timings, listener._request_ended = Mock(), 0.0
         listener._stop_thinking_tune = Mock()
 
         with patch("jarvis.activity.get_jarvis_state", return_value=Mock()), \

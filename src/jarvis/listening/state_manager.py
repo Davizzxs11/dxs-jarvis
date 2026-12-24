@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from ..debug import debug_log
 
 
+CONTINUATION_SECONDS = 2.5      # a complete request waits this long for speech still going on
+MOST_CONTINUATION_SECONDS = 6.0 # and never longer than this in all, however noisy the room is
+
+
 class ListeningState(Enum):
     """Possible listening states."""
     WAKE_WORD = "wake_word"      # Waiting for wake word
@@ -52,6 +56,8 @@ class StateManager:
         self._pending_query = CollectedQuery("", None)
         self._last_voice_time: float = 0.0
         self._collect_start_time: float = 0.0
+        self._complete_since: float = 0.0          # when there was first something to answer
+        self._pause: Optional[float] = None        # silence that ends this request, None for voice_collect_seconds
 
         # Hot window state
         self._hot_window_start_time: float = 0.0
@@ -80,16 +86,19 @@ class StateManager:
         """Check if hot window is currently active."""
         return self.get_state() == ListeningState.HOT_WINDOW
 
-    def start_collection(self, initial_text: str = "", *, language: Optional[str]) -> None:
+    def start_collection(self, initial_text: str = "", *, language: Optional[str], pause: Optional[float] = None) -> None:
         """
         Start query collection mode.
 
         Args:
             initial_text: Optional initial text to seed the collection
             language: Detected language of this accepted segment, or None
+            pause: Seconds of silence that end the request; None waits
+                voice_collect_seconds for a request that is still to come
         """
         with self._state_lock:
             self._state = ListeningState.COLLECTING
+            self._pause, self._complete_since = pause, time.time()
             self._pending_query = CollectedQuery(initial_text.strip(), language)
             self._last_voice_time = time.time()
             self._collect_start_time = self._last_voice_time
@@ -108,13 +117,14 @@ class StateManager:
         except Exception as e:
             debug_log(f"failed to set face state to LISTENING: {e}", "state")
 
-    def add_to_collection(self, text: str, *, language: Optional[str]) -> None:
+    def add_to_collection(self, text: str, *, language: Optional[str], pause: Optional[float] = None) -> None:
         """
         Add text to current collection.
 
         Args:
             text: Text to append to pending query
             language: Detected language of this accepted segment, or None
+            pause: As in start_collection
         """
         if not self.is_collecting():
             return
@@ -123,6 +133,9 @@ class StateManager:
             self._pending_query = CollectedQuery(
                 (self._pending_query.text + " " + text).strip(), language,
             )
+            if self._pause is None:
+                self._complete_since = time.time()
+            self._pause = pause
             self._last_voice_time = time.time()
 
         debug_log(f"added to collection: '{text}' -> '{self._pending_query.text}'", "state")
@@ -159,9 +172,14 @@ class StateManager:
 
         return query
 
-    def check_collection_timeout(self) -> bool:
+    def check_collection_timeout(self, speaking: bool = False) -> bool:
         """
         Check if collection should timeout due to silence or max duration.
+
+        Args:
+            speaking: Speech is being captured right now. A complete request
+                waits up to CONTINUATION_SECONDS for it, so a sentence said
+                in two breaths stays whole and noise cannot hold it for long.
 
         Returns:
             True if collection should be finalized
@@ -170,7 +188,12 @@ class StateManager:
             return False
 
         current_time = time.time()
-        silence_timeout = current_time - self._last_voice_time >= self.voice_collect_seconds
+        silence = self.voice_collect_seconds if self._pause is None else self._pause
+        if speaking:
+            silence = silence + CONTINUATION_SECONDS if self._pause is None else max(silence, CONTINUATION_SECONDS)
+            if self._pause is not None and current_time - self._complete_since >= MOST_CONTINUATION_SECONDS:
+                silence = 0.0
+        silence_timeout = current_time - self._last_voice_time >= silence
         max_timeout = current_time - self._collect_start_time >= self.max_collect_seconds
 
         if silence_timeout or max_timeout:

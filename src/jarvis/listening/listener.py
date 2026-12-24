@@ -25,7 +25,7 @@ from .model_download import ModelDownloadError
 from .state_manager import StateManager, ListeningState
 from ..utils.audio_lock import portaudio_lock
 from ..utils.audio_capture import mono_capture, open_input_stream, resolve_input_device
-from .wake_detection import is_wake_word_detected, is_stop_command, is_stop_command_echo
+from .wake_detection import is_called_by_name, is_wake_word_detected, pause_after, is_stop_command, is_stop_command_echo
 from .transcript_buffer import TranscriptBuffer
 from .intent_judge import (
     IntentJudge,
@@ -34,6 +34,7 @@ from .intent_judge import (
     warm_up_chat_model,
 )
 from ..debug import debug_log
+from ..utils.voice_timings import VoiceTimings
 from ..llm import get_embedding_backend
 from ..utils.location import is_location_available
 
@@ -78,6 +79,7 @@ class _TranscriptionJob:
     capture_generation: int
     captured_during_tts: bool
     captured_tts_start_time: float
+    probe: bool = False        # the beginning of a sentence still being said
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,7 @@ class _TranscriptionResult:
     capture_generation: int
     captured_during_tts: bool
     captured_tts_start_time: float
+    probe: bool = False
 
 # Audio processing imports (optional)
 try:
@@ -388,6 +391,24 @@ def _clear_corrupted_whisper_cache(error_message: str) -> bool:
         return False
 
 
+PROBE_MS = 900                 # of a sentence, before asking whether it calls the assistant
+PROBE_LIMIT = 0.7              # a machine slower than this has no time for it
+GPU_RETRY_SECONDS = 300.0
+FAINT_BEFORE_WARNING = 4
+
+
+def _cpu_threads() -> int:
+    """More than eight threads do not read faster and take the cores of a game."""
+    return min(8, os.cpu_count() or 4)
+
+
+def _tell_ear(state: str, **detail: Any) -> None:
+    """Show on the desktop how the hearing is, instead of only in the logs."""
+    from ..dxs import tell_island
+
+    tell_island("ear", state=state, **detail)
+
+
 def _load_faster_whisper_model(model_name: str, *, device: str, compute_type: str,
                                cpu_threads: int):
     """Load complete local files after isolated preparation on every load path."""
@@ -463,6 +484,14 @@ class VoiceListener(threading.Thread):
         self._whisper_cpu_recovery_attempted = False
         self._slow_transcription_streak = 0
         self._slow_transcription_warned = False
+        self._decoding = False
+        self._last_decode_seconds = 0.0
+        self._gpu_retry_at = 0.0          # when to leave the CPU again after a CUDA failure
+        self._lit_since: Optional[float] = None   # the island lit up before the sentence ended
+        self._faint_utterances = 0
+        self._request_ended = 0.0
+        self._ear_problem = ""
+        self._timings = VoiceTimings()
         self.transcribe_lock = threading.Lock()  # Shared lock for Whisper model access
         self._audio_q: queue.Queue = queue.Queue(maxsize=64)
         self._transcription_jobs_q: queue.Queue = queue.Queue(maxsize=8)
@@ -592,6 +621,8 @@ class VoiceListener(threading.Thread):
 
     def _set_face_state_listening(self) -> None:
         """Own acknowledgement feedback without replacing dictation or playback."""
+        if self._feedback_state_owner is not None:
+            return
         try:
             from jarvis.activity import get_jarvis_state, JarvisState
             manager = get_jarvis_state()
@@ -649,7 +680,7 @@ class VoiceListener(threading.Thread):
             return
         if not text or not text.strip():
             # Check for timeouts
-            if self.state_manager.check_collection_timeout():
+            if self.state_manager.check_collection_timeout(speaking=self._still_talking()):
                 query = self.state_manager.clear_collection()
                 if query.text.strip():
                     self._dispatch_query(query.text, language=query.language, generation=generation)
@@ -898,6 +929,18 @@ class VoiceListener(threading.Thread):
                     self.tts.speak(reply)
             return
 
+        # Someone who opens or closes the sentence with the name is calling:
+        # there is nothing to ask the judge, which may be across the network.
+        if self._wake_timestamp is not None and not is_speaking_now and is_called_by_name(text_lower, *self._names()):
+            debug_log("called by name, no judge needed", "voice")
+            self._accept_request(accepted_text, language)
+            return
+
+        # What comes after a bare call is the request, judged by no one either.
+        if self.state_manager.is_collecting() and not has_engagement_signal:
+            self.state_manager.add_to_collection(accepted_text, language=language, pause=self._pause_after(accepted_text))
+            return
+
         if not has_engagement_signal:
             debug_log(
                 f"skipping intent judge — no wake word, no hot window, no TTS "
@@ -951,15 +994,7 @@ class VoiceListener(threading.Thread):
                     if not is_pure_echo:
                         print(f"  🧠 Intent fallback: accepting hot window speech", flush=True)
                         debug_log(f"✅ Hot window fallback (judge unavailable): \"{text_lower}\"", "voice")
-                        self.state_manager.cancel_hot_window_activation()
-                        self._transcript_buffer.mark_segment_processed(text_lower)
-                        self._clear_audio_buffers()
-                        self.state_manager.start_collection(accepted_text, language=language)
-                        self._start_thinking_tune()
-                        try:
-                            print(f"\n✨ Working on it: {self.state_manager.get_pending_query()}")
-                        except Exception:
-                            pass
+                        self._accept_request(accepted_text, language)
                         return
 
             if intent_judgment is not None:
@@ -981,12 +1016,7 @@ class VoiceListener(threading.Thread):
                     has_wake_word = self._wake_timestamp is not None or is_wake_word_detected(text_lower, wake_word, aliases)
                     if could_be_hot_window or has_wake_word:
                         debug_log(f"✅ Intent judge accepted ({intent_judgment.confidence})", "voice")
-                        self.state_manager.cancel_hot_window_activation()
-                        self._transcript_buffer.mark_segment_processed(text_lower)
-                        self._clear_audio_buffers()
-                        self.state_manager.start_collection(accepted_text, language=language)
-                        self._start_thinking_tune()
-                        print(f"\n✨ Working on it: {self.state_manager.get_pending_query()}")
+                        self._accept_request(accepted_text, language)
                         return
                     debug_log("⚠️ Directed decision ignored without a current wake signal", "voice")
 
@@ -1008,28 +1038,12 @@ class VoiceListener(threading.Thread):
         debug_log(f"wake word check: '{wake_word}' in '{text_lower}' → {wake_detected}", "voice")
 
         if wake_detected:
-            # Cancel any pending hot window activation when new query starts
-            self.state_manager.cancel_hot_window_activation()
-
-            # Mark the current segment as processed to prevent repeat engagement
-            self._transcript_buffer.mark_segment_processed(text_lower)
-
-            # Clear audio buffers to prevent concatenation issues
-            self._clear_audio_buffers()
-
-            self.state_manager.start_collection(accepted_text, language=language)
-
-            # Start thinking tune and show processing message
-            self._start_thinking_tune()
-            try:
-                print(f"\n✨ Working on it: {self.state_manager.get_pending_query()}")
-            except Exception:
-                pass
+            self._accept_request(accepted_text, language)
             return
 
         # Priority 5: Collection mode handling
         if self.state_manager.is_collecting():
-            self.state_manager.add_to_collection(accepted_text, language=language)
+            self.state_manager.add_to_collection(accepted_text, language=language, pause=self._pause_after(accepted_text))
             return
 
         # Priority 6: Non-wake input (ignore)
@@ -1052,6 +1066,30 @@ class VoiceListener(threading.Thread):
         else:
             debug_log(f"input ignored (no wake word{intent_info}): {text_lower}", "voice")
 
+    def _names(self) -> tuple:
+        """The wake word, its other forms and how close a word must be to it."""
+        return (getattr(self.cfg, "wake_word", "jarvis"), list(getattr(self.cfg, "wake_aliases", [])),
+                float(getattr(self.cfg, "wake_fuzzy_ratio", 0.78)))
+
+    def _pause_after(self, text: str) -> Optional[float]:
+        return pause_after(text, *self._names())
+
+    def _accept_request(self, text: str, language: Optional[str]) -> None:
+        """Start a request. Speech already going on belongs to it and is kept."""
+        self.state_manager.cancel_hot_window_activation()
+        self._transcript_buffer.mark_segment_processed(text.lower())
+        with self._audio_state_lock:
+            if not self.is_speech_active:
+                self._clear_audio_buffers()
+            self._wake_timestamp = None
+        self.state_manager.start_collection(text, language=language, pause=self._pause_after(text))
+        self._start_thinking_tune()
+        print(f"\n✨ Working on it: {self.state_manager.get_pending_query()}", flush=True)
+
+    def _still_talking(self) -> bool:
+        """Speech is being captured, or what was captured has not been read yet."""
+        return bool(self.is_speech_active or self._decoding or not self._transcription_jobs_q.empty() or not self._transcription_results_q.empty())
+
     def _dispatch_query(self, query: str, *, language: Optional[str], generation: int) -> None:
         """
         Dispatch a complete query to the reply engine.
@@ -1063,6 +1101,7 @@ class VoiceListener(threading.Thread):
         if not self._transcription_is_current(generation):
             return
         debug_log(f"dispatching query (language: {language}): '{query}'", "voice")
+        self._timings.sent(self._request_ended)
         from .speech_context import SpeechContext
         speech_context = SpeechContext.capture(
             self._transcript_buffer.get_last_seconds(self._buffer_duration),
@@ -1333,10 +1372,11 @@ class VoiceListener(threading.Thread):
         """Check if there's a pending query that has timed out, and check hot window expiry."""
         generation = self._capture_generation
         self.apply_capture_pause_reset()
-        if self.state_manager.check_collection_timeout():
+        if self.state_manager.check_collection_timeout(speaking=self._still_talking()):
             query = self.state_manager.clear_collection()
             if query.text.strip():
                 self._dispatch_query(query.text, language=query.language, generation=generation)
+        self._drop_stale_light()
 
         # Also check hot window expiry - this ensures the timeout is enforced
         # even when there's no audio being processed
@@ -1370,11 +1410,13 @@ class VoiceListener(threading.Thread):
         elif self._audio_peak <= 1e-7 and now - self._audio_started >= 10:
             warning = 'Microphone is delivering silent samples'
         if warning and warning != self._audio_health_warning:
+            _tell_ear("off", why="silent")
             print(f"  ⚠️  {warning}. Check the selected input, mute and recording permissions.", flush=True)
             if sys.platform.startswith('linux'):
                 print("     🎤 Check PipeWire/PulseAudio recording-source routing (pavucontrol or wpctl status); avoid monitor/output sources.", flush=True)
         elif not warning and self._audio_health_warning:
             print("  ✅ Microphone audio is arriving again.", flush=True)
+            _tell_ear("ready", device=self._whisper_device or "")
         self._audio_health_warning = warning
         if self._callback_status or self._audio_callback_error or self._audio_dropped:
             print(f"  ⚠️  Audio capture: {self._callback_status or self._audio_callback_error or 'queue full'}; {self._audio_dropped} blocks dropped.", flush=True)
@@ -1413,40 +1455,55 @@ class VoiceListener(threading.Thread):
                 return
             if not self._transcription_is_current(job.capture_generation):
                 continue
+            self._decoding = True
             decode_started = time.monotonic()
             try:
                 text, language, low_confidence_events = self._transcribe_audio(job.audio)
             except Exception as exc:
                 debug_log(f"transcription worker error: {exc}", "voice")
                 text, language, low_confidence_events = "", None, ()
-            if not self._transcription_is_current(job.capture_generation):
-                continue
+            decode_seconds = self._last_decode_seconds = time.monotonic() - decode_started
+            try:
+                self._pass_on(job, text, language, low_confidence_events, decode_seconds)
+            finally:
+                self._decoding = False
+            if self._gpu_retry_at:
+                self._try_gpu_again()
+
+    def _pass_on(self, job: _TranscriptionJob, text: str, language: Optional[str], low_confidence_events: tuple, decode_seconds: float) -> None:
+        """Hand a transcript to the listener thread."""
+        if not self._transcription_is_current(job.capture_generation):
+            return
+        audio_seconds = len(job.audio) / self._samplerate
+        if job.probe:
+            if not is_wake_word_detected(text.lower(), *self._names()):
+                return
+        else:
+            self._timings.heard(self._whisper_device, self._whisper_model_name, audio_seconds, decode_seconds, bool(text))
             if text or low_confidence_events:
-                self._report_transcription_performance(
-                    len(job.audio) / self._samplerate, time.monotonic() - decode_started,
-                )
-            result = _TranscriptionResult(
-                text=text, language=language, low_confidence_events=low_confidence_events,
-                start_time=job.start_time, end_time=job.end_time, energy=job.energy,
-                capture_generation=job.capture_generation,
-                captured_during_tts=job.captured_during_tts,
-                captured_tts_start_time=job.captured_tts_start_time,
-            )
-            while self._transcription_is_current(job.capture_generation):
-                try:
-                    self._transcription_results_q.put(result, timeout=0.1)
-                    break
-                except queue.Full:
-                    continue
+                self._report_transcription_performance(audio_seconds, decode_seconds)
+        result = _TranscriptionResult(
+            text=text, language=language, low_confidence_events=low_confidence_events,
+            start_time=job.start_time, end_time=job.end_time, energy=job.energy,
+            capture_generation=job.capture_generation,
+            captured_during_tts=job.captured_during_tts,
+            captured_tts_start_time=job.captured_tts_start_time,
+            probe=job.probe,
+        )
+        while self._transcription_is_current(job.capture_generation):
+            try:
+                self._transcription_results_q.put(result, timeout=0.1)
+                break
+            except queue.Full:
+                continue
 
     def _report_transcription_performance(self, audio_seconds: float, decode_seconds: float) -> None:
         """Warn once when several usable speech samples decode slower than real time."""
         if self._slow_transcription_warned:
             return
         if audio_seconds < 1.0:
-            self._slow_transcription_streak = 0
             return
-        slow = decode_seconds > audio_seconds and decode_seconds >= 2.0
+        slow = decode_seconds > audio_seconds and decode_seconds >= 1.5
         self._slow_transcription_streak = self._slow_transcription_streak + 1 if slow else 0
         debug_log(
             f"Whisper timing: audio={audio_seconds:.2f}s, decode={decode_seconds:.2f}s, "
@@ -1464,6 +1521,9 @@ class VoiceListener(threading.Thread):
         print("  🐢 Whisper speech recognition is slower than real time on this machine.", flush=True)
         if smaller:
             recommendation = smaller + (".en" if english_only else "")
+            if self._whisper_backend == "faster-whisper" and getattr(self.cfg, "whisper_adapt", False) is True:
+                threading.Thread(target=self._use_lighter_model, args=(recommendation,), daemon=True, name="jarvis-lighter-voice").start()
+                return
             print(
                 f"     💡 Choose a smaller model such as '{recommendation}' in the Setup Wizard "
                 "or Whisper settings for faster responses (accuracy may be lower).", flush=True,
@@ -1473,6 +1533,65 @@ class VoiceListener(threading.Thread):
                 "     💡 Check other running applications and whether an accelerated "
                 "speech backend is available for your hardware.", flush=True,
             )
+
+    def _use_lighter_model(self, name: str) -> None:
+        """Speech is read slower than it is said here: change to a smaller model for this session."""
+        device = self._whisper_device or "cpu"
+        compute = "int8" if device == "cpu" else str(self.cfg.whisper_compute_type)
+        try:
+            model = _load_faster_whisper_model(name, device=device, compute_type=compute, cpu_threads=_cpu_threads())
+        except Exception as exc:
+            debug_log(f"lighter speech model not loaded ({type(exc).__name__})", "voice")
+            return
+        with self.transcribe_lock:
+            if self._should_stop:
+                return
+            self.model = model
+            self._apply_whisper_load_success(name, device, compute, device, compute, _cpu_threads(), context="lighter")
+        _tell_ear("light")
+
+    def _try_gpu_again(self) -> None:
+        """The card was busy or full: go back to it once it answers, between two sentences."""
+        if time.monotonic() < self._gpu_retry_at or not self._transcription_jobs_q.empty():
+            return
+        self._gpu_retry_at = time.monotonic() + GPU_RETRY_SECONDS
+        try:
+            compute = str(self.cfg.whisper_compute_type)
+            model = _load_faster_whisper_model(self._whisper_model_name, device="cuda", compute_type=compute, cpu_threads=0)
+            list(model.transcribe(np.zeros(self._samplerate, dtype=np.float32), language="en", beam_size=1)[0])
+        except Exception as exc:
+            debug_log(f"the graphics card is still not available ({type(exc).__name__})", "voice")
+            return
+        with self.transcribe_lock:
+            self.model = model
+            self._apply_whisper_load_success(self._whisper_model_name, "cuda", compute, "cuda", compute, 0, context="back to the card")
+            self._whisper_cpu_recovery_attempted, self._gpu_retry_at = False, 0.0
+
+    def _ask_if_called(self) -> None:
+        """Read the first moments of a sentence, so that the name is answered before the sentence ends."""
+        if (self._decoding or not self._transcription_jobs_q.empty() or self._last_decode_seconds > PROBE_LIMIT
+                or self._whisper_backend != "faster-whisper" or self.state_manager.get_state().value != "wake_word"
+                or (self.tts is not None and self.tts.is_speaking())):
+            return
+        audio = np.concatenate(self._utterance_frames, axis=0).flatten()
+        rate = getattr(self, "_stream_samplerate", self._samplerate)
+        if rate != self._samplerate:
+            audio = _resample(audio, rate, self._samplerate)
+        now = time.time()
+        job = _TranscriptionJob(audio=audio, start_time=now, end_time=now, energy=0.0, capture_generation=self._capture_generation,
+                                captured_during_tts=False, captured_tts_start_time=self.echo_detector._tts_start_time, probe=True)
+        try:
+            self._transcription_jobs_q.put_nowait(job)
+        except queue.Full:
+            pass
+
+    def _drop_stale_light(self) -> None:
+        """The island lit up for a sentence that led nowhere: let it rest."""
+        if self._lit_since is None or self._still_talking() or time.monotonic() - self._lit_since < 0.5:
+            return
+        self._lit_since = None
+        if not self.state_manager.is_collecting():
+            self._stop_thinking_tune()
 
     def _finish_transcription_worker(self) -> None:
         worker = self._transcription_worker_thread
@@ -1501,6 +1620,11 @@ class VoiceListener(threading.Thread):
         if not self._transcription_is_current(result.capture_generation):
             return
         self.apply_capture_pause_reset()
+        if result.probe:
+            if self.state_manager.get_state().value == "wake_word":
+                self._lit_since = time.monotonic()
+                self._set_face_state_listening()
+            return
         for event in result.low_confidence_events:
             if not self._transcription_is_current(result.capture_generation):
                 return
@@ -1508,6 +1632,7 @@ class VoiceListener(threading.Thread):
         if not self._transcription_is_current(result.capture_generation):
             return
         text = result.text
+        self._request_ended = result.end_time
         if not text or not text.strip():
             self.state_manager.check_hot_window_expiry(self.cfg.voice_debug)
             return
@@ -1774,8 +1899,11 @@ class VoiceListener(threading.Thread):
 
     def run(self) -> None:
         """Run capture and release Whisper work on every exit path."""
+        _tell_ear("loading")
         try:
             self._run()
+            if not self._should_stop:
+                _tell_ear("off", why=self._ear_problem or "speech")
         finally:
             self.stop()
             self._finish_audio_worker()
@@ -1800,6 +1928,7 @@ class VoiceListener(threading.Thread):
             debug_log(f"PortAudio initialised: {len(input_devices)} input device(s) found", "voice")
             if not input_devices:
                 print("  ❌ No microphone found. Please connect a microphone.", flush=True)
+                self._ear_problem = "none"
                 return
         except Exception as e:
             debug_log(f"PortAudio device query failed: {e}", "voice")
@@ -1815,6 +1944,7 @@ class VoiceListener(threading.Thread):
         except ValueError as exc:
             print(f'  ❌ {exc}', flush=True)
             debug_log(f'microphone selection failed: {exc}', 'voice')
+            self._ear_problem = "gone"
             return
 
         # Windows 11: Test microphone permission by attempting a brief recording
@@ -1879,6 +2009,7 @@ class VoiceListener(threading.Thread):
                     e = mic_error[0]
                     error_str = str(e).lower()
                     print(f"  ❌ Microphone permission check failed: {e}", flush=True)
+                    self._ear_problem = "blocked"
                     if "unapproved" in error_str or "denied" in error_str or "access" in error_str or "-9999" in str(e):
                         print("", flush=True)
                         print("  ┌─────────────────────────────────────────────────────────┐", flush=True)
@@ -2005,6 +2136,8 @@ class VoiceListener(threading.Thread):
             compute_types = [compute]
             if compute == "int8":
                 compute_types.extend(["float16", "float32"])
+            elif compute == "int8_float16":  # the quickest on a card, unknown to a CPU
+                compute_types.extend(["int8", "float32"])
             elif compute == "float16":
                 compute_types.append("float32")
 
@@ -2024,7 +2157,7 @@ class VoiceListener(threading.Thread):
             used_compute = compute
             for try_device, try_compute in configs_to_try:
                 try:
-                    cpu_threads = (os.cpu_count() or 4) if try_device in ("cpu", "auto") else 0
+                    cpu_threads = _cpu_threads() if try_device in ("cpu", "auto") else 0
                     self.model = _load_faster_whisper_model(
                         model_name, device=try_device, compute_type=try_compute,
                         cpu_threads=cpu_threads,
@@ -2244,6 +2377,7 @@ class VoiceListener(threading.Thread):
         if open_error is not None:
             error_msg = str(open_error).lower()
             debug_log(f"failed to open input stream: {open_error}", "voice")
+            self._ear_problem = "blocked"
 
             # Provide helpful error messages for common issues
             if "access" in error_msg or "permission" in error_msg:
@@ -2278,6 +2412,7 @@ class VoiceListener(threading.Thread):
                     return
 
             self._start_transcription_worker()
+            _tell_ear("ready", device=self._whisper_device or "")
 
             # Show ready message only after stream is confirmed active
             wake_word = getattr(self.cfg, "wake_word", "jarvis").lower()
@@ -2345,7 +2480,7 @@ class VoiceListener(threading.Thread):
                     time.sleep(0.05)
                     continue
                 try:
-                    result = self._transcription_results_q.get(timeout=0.2)
+                    result = self._transcription_results_q.get(timeout=0.04 if self.state_manager.is_collecting() else 0.2)
                 except queue.Empty:
                     pass
                 else:
@@ -2369,6 +2504,7 @@ class VoiceListener(threading.Thread):
         except Exception as exc:
             debug_log(f"audio-frame worker failed ({type(exc).__name__})", "voice")
             print("  ❌ Audio-frame processing stopped. Restart Jarvis to resume listening.", flush=True)
+            _tell_ear("off", why="gone")
             self.stop()
 
     def _finish_audio_worker(self) -> None:
@@ -2392,6 +2528,7 @@ class VoiceListener(threading.Thread):
         endpoint_silence_frames = max(1, int(endpoint_silence_ms / frame_ms))
         normal_max_utt_frames = max(1, int(max_utt_ms / frame_ms))
         tts_max_utt_frames = max(1, int(tts_max_utt_ms / frame_ms))
+        probe_frames = int(PROBE_MS / frame_ms)
         while not self._should_stop:
             if self.capture_paused:
                 self._check_audio_health()
@@ -2462,8 +2599,11 @@ class VoiceListener(threading.Thread):
                         if is_voice:
                             self._utterance_frames.append(frame.copy())
                             self._silence_frames = 0
-                        else:
+                        else:  # kept too: soft consonants live between the voiced frames
+                            self._utterance_frames.append(frame.copy())
                             self._silence_frames += 1
+                        if is_voice and len(self._utterance_frames) == probe_frames:
+                            self._ask_if_called()
                     if self.is_speech_active:
                         # Bound continuous speech as well as silent endpoints.
                         current_max_frames = tts_max_utt_frames if (self.tts and self.tts.is_speaking()) else normal_max_utt_frames
@@ -2497,6 +2637,11 @@ class VoiceListener(threading.Thread):
             end_time_str = datetime.fromtimestamp(utterance_end_time).strftime('%H:%M:%S.%f')[:-3]
             debug_log(f"utterance captured: duration={utterance_duration:.2f}s (started: {start_time_str}, ended: {end_time_str})", "voice")
 
+        # The silence that ended it adds nothing; a little stays for the last sound.
+        spare = self._silence_frames - 10
+        if spare > 0 and len(self._utterance_frames) > spare:
+            del self._utterance_frames[-spare:]
+
         # The intent judge classifies engagement using the full utterance.
         try:
             audio = np.concatenate(self._utterance_frames, axis=0).flatten()
@@ -2520,8 +2665,13 @@ class VoiceListener(threading.Thread):
 
         if not (peak_frame_energy >= self.cfg.voice_min_energy):
             debug_log("utterance stays below the configured voice energy floor, ignoring", "voice")
+            self._faint_utterances += 1
+            if self._faint_utterances == FAINT_BEFORE_WARNING:
+                _tell_ear("faint")
             self.state_manager.check_hot_window_expiry(self.cfg.voice_debug)
             return
+
+        self._faint_utterances = 0
 
         # Resample to Whisper's expected rate if the stream ran at a different rate
         stream_rate = getattr(self, "_stream_samplerate", self._samplerate)
@@ -2555,12 +2705,17 @@ class VoiceListener(threading.Thread):
             ),
             captured_tts_start_time=self.echo_detector._tts_start_time,
         )
-        try:
-            self._transcription_jobs_q.put_nowait(job)
-        except queue.Full:
-            debug_log("transcription backlog full; utterance discarded", "voice")
-            print("  ⚠️  Whisper is behind; this utterance was not transcribed.", flush=True)
-            self.state_manager.check_hot_window_expiry(self.cfg.voice_debug)
+        while True:
+            try:
+                self._transcription_jobs_q.put_nowait(job)
+                return
+            except queue.Full:  # what was just said matters more than the oldest one waiting
+                debug_log("transcription backlog full; oldest utterance discarded", "voice")
+                print("  ⚠️  Whisper is behind; an older utterance was not transcribed.", flush=True)
+                try:
+                    self._transcription_jobs_q.get_nowait()
+                except queue.Empty:
+                    pass
 
     def _decode_faster_whisper(self, audio):
         """Decode under the shared lock, recovering once from a CUDA runtime error."""
@@ -2574,11 +2729,12 @@ class VoiceListener(threading.Thread):
                         or self._whisper_cpu_recovery_attempted):
                     raise
                 self._whisper_cpu_recovery_attempted = True
+                self._gpu_retry_at = time.monotonic() + GPU_RETRY_SECONDS
                 debug_log(f"CUDA transcription failed; attempting CPU recovery: {error}", "voice")
                 print("  ⚠️ CUDA speech recognition failed, switching to CPU (this may be slower)", flush=True)
                 compute = getattr(self.cfg, "whisper_compute_type", "int8")
                 cpu_compute = "float32" if compute == "float32" else "int8"
-                cpu_threads = os.cpu_count() or 4
+                cpu_threads = _cpu_threads()
                 # Publish the replacement only after a successful load. Dictation
                 # resolves its shared model reference while holding this lock.
                 model = _load_faster_whisper_model(
@@ -2595,8 +2751,10 @@ class VoiceListener(threading.Thread):
     def _decode_faster_whisper_locked(self, audio):
         """Consume lazy segments before releasing the shared model lock."""
         cpu_mode = self._whisper_device == "cpu"
+        language, beam = getattr(self.cfg, "whisper_language", ""), getattr(self.cfg, "whisper_beam_size", 5)
         segments, info = self.model.transcribe(
-            audio, language=None, vad_filter=True,
+            audio, language=language if isinstance(language, str) and language else None, vad_filter=True,
+            beam_size=beam if isinstance(beam, int) and not cpu_mode else 1, temperature=0.0,
             no_speech_threshold=self.cfg.whisper_no_speech_threshold,
             condition_on_previous_text=False,
             without_timestamps=cpu_mode,

@@ -1,6 +1,6 @@
-1.18.0
-- Frescura total. Fala "mostra as frescuras" e ele passa todas as animacoes, uma atras da outra.
-- Gol com bola na rede, volume liquido, tema que congela, derrete e pisca, ilha elastica: puxa ela.
-- Pingo passeia, boceja, faz malabarismo, se balanca, come pipoca, troca de roupa e evolui.
-- Modo jogo, foco e boa noite tomam a tela por um instante. Contagem 3, 2, 1 antes da live.
-- Sons DXS, trofeu girando e painel que inclina com o mouse e muda com a hora e a musica.
+1.18.1
+- Entende e responde bem mais rapido: acabou a espera de 4,5 segundos depois da sua frase.
+- A ilha acende ao ouvir "Jarvis", antes de voce terminar de falar.
+- Entende melhor em portugues e ouve microfone mais baixo.
+- Mais leve com jogo aberto, e troca de modelo de voz sozinho se o PC estiver lento.
+- Se o microfone falhar, a ilha avisa o motivo. "Para" interrompe ele falando.

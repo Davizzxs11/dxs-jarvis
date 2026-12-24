@@ -44,6 +44,11 @@ def listener(rate=48000):
     obj._pre_roll = deque()
     obj._slow_transcription_streak = 0
     obj._slow_transcription_warned = False
+    obj._whisper_device = "cpu"
+    obj._decoding = obj.is_speech_active = False
+    obj._last_decode_seconds = obj._gpu_retry_at = obj._request_ended = 0.0
+    obj._lit_since, obj._faint_utterances = None, 0
+    obj._timings = SimpleNamespace(heard=lambda *a: None, sent=lambda *a: None)
     obj._whisper_model_name = "small"
     obj._callback_count = 0
     obj._audio_q = queue.Queue(maxsize=2)
@@ -357,8 +362,8 @@ def test_transcription_worker_preserves_utterance_order():
         return str(audio), "en", ()
 
     obj._transcribe_audio = transcribe
-    obj._transcription_jobs_q.put(SimpleNamespace(audio="first", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0))
-    obj._transcription_jobs_q.put(SimpleNamespace(audio="second", start_time=2.0, end_time=3.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0))
+    obj._transcription_jobs_q.put(SimpleNamespace(audio="first", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False))
+    obj._transcription_jobs_q.put(SimpleNamespace(audio="second", start_time=2.0, end_time=3.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False))
     obj._transcription_jobs_q.put(None)
 
     worker = threading.Thread(target=obj._run_transcription_worker)
@@ -394,7 +399,7 @@ def test_utterance_finalisation_continues_while_whisper_is_busy():
 
     obj._transcribe_audio = transcribe
     obj._transcription_jobs_q.put(
-        SimpleNamespace(audio="slow", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0)
+        SimpleNamespace(audio="slow", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False)
     )
     worker = threading.Thread(target=obj._run_transcription_worker)
     worker.start()
@@ -449,6 +454,7 @@ def test_transcription_result_keeps_language_and_utterance_context():
         capture_generation=0,
         captured_during_tts=False,
         captured_tts_start_time=0,
+        probe=False,
     )
 
     obj._handle_transcription_result(result)
@@ -484,11 +490,11 @@ def test_shutdown_discards_full_backlog_without_waiting_for_whisper():
         return "late answer", "en", ()
 
     obj._transcribe_audio = transcribe
-    job = SimpleNamespace(audio="active", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0)
+    job = SimpleNamespace(audio="active", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False)
     obj._transcription_jobs_q.put(job)
     obj._start_transcription_worker()
     assert started.wait(timeout=1)
-    obj._transcription_jobs_q.put(SimpleNamespace(audio="queued", start_time=2.0, end_time=3.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0))
+    obj._transcription_jobs_q.put(SimpleNamespace(audio="queued", start_time=2.0, end_time=3.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False))
     obj._should_stop = True
     finished = threading.Event()
 
@@ -518,7 +524,7 @@ def test_transcription_result_during_dictation_is_not_dispatched():
     obj._transcript_buffer = Mock()
     obj._process_transcript = Mock()
     obj._is_repetitive_hallucination = lambda text: False
-    result = SimpleNamespace(text="jarvis do this", language="en", low_confidence_events=(), start_time=10.0, end_time=11.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0)
+    result = SimpleNamespace(text="jarvis do this", language="en", low_confidence_events=(), start_time=10.0, end_time=11.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False)
 
     obj._handle_transcription_result(result)
 
@@ -537,7 +543,7 @@ def test_transcription_result_without_detected_language_passes_unknown_locale():
     obj._process_transcript = Mock()
     obj._is_repetitive_hallucination = lambda text: False
 
-    obj._handle_transcription_result(SimpleNamespace(text="hello", language=None, low_confidence_events=(), start_time=10.0, end_time=11.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0))
+    obj._handle_transcription_result(SimpleNamespace(text="hello", language=None, low_confidence_events=(), start_time=10.0, end_time=11.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False))
 
     assert obj._process_transcript.call_args.kwargs["language"] is None
 
@@ -554,7 +560,7 @@ def test_echo_flag_uses_capture_interval_when_tts_starts_during_whisper():
     obj._process_transcript = Mock()
     obj._is_repetitive_hallucination = lambda text: False
 
-    obj._handle_transcription_result(SimpleNamespace(text="jarvis hello", language="en", low_confidence_events=(), start_time=10.0, end_time=11.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0))
+    obj._handle_transcription_result(SimpleNamespace(text="jarvis hello", language="en", low_confidence_events=(), start_time=10.0, end_time=11.0, energy=0.2, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False))
 
     assert obj._transcript_buffer.add.call_args.kwargs["is_during_tts"] is False
 
@@ -630,7 +636,7 @@ def test_dictation_session_invalidates_decode_even_after_listener_resumes():
     obj._transcribe_audio = transcribe
     obj._start_transcription_worker()
     worker = obj._transcription_worker_thread
-    obj._transcription_jobs_q.put(SimpleNamespace(audio="before pause", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0))
+    obj._transcription_jobs_q.put(SimpleNamespace(audio="before pause", start_time=1.0, end_time=2.0, energy=0.1, capture_generation=0, captured_during_tts=False, captured_tts_start_time=0, probe=False))
     assert started.wait(timeout=1)
     obj.set_capture_paused('dictation', True)
     obj.set_capture_paused('dictation', False)
@@ -702,7 +708,7 @@ def test_delayed_utterance_does_not_inherit_later_tts_text_for_intent():
     obj._clear_audio_buffers = Mock()
     obj._wake_timestamp = None
 
-    obj._process_transcript("jarvis weather", 0.2, 10.0, 11.0,
+    obj._process_transcript("the weather that jarvis told", 0.2, 10.0, 11.0,
                             captured_during_tts=False, captured_tts_start_time=0, generation=obj._capture_generation, language=None)
 
     assert obj._intent_judge.judge.call_args.kwargs["last_tts_text"] == ""
@@ -835,8 +841,13 @@ def test_speech_reaches_whisper_at_configured_boundary(
     expected_count = 1 if silent_endpoint else 3
     expected_frames = speech_frames if silent_endpoint else limit_frames
     assert len(jobs) == expected_count, 'Speech must be submitted at its capture boundary'
-    assert all(len(job.audio) == frame_samples * expected_frames for job in jobs)
-    np.testing.assert_array_equal(np.concatenate([job.audio for job in jobs]), speech)
+    heard = np.concatenate([job.audio for job in jobs])
+    if silent_endpoint:  # the silence that ends a sentence may follow it, never replace it
+        heard, after = heard[:len(speech)], heard[len(speech):]
+        assert not after.any()
+    else:
+        assert all(len(job.audio) == frame_samples * expected_frames for job in jobs)
+    np.testing.assert_array_equal(heard, speech)
 
 
 @pytest.mark.parametrize('reset', ['dictation_cycle', 'query_boundary', 'callback_status'])

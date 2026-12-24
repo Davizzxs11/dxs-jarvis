@@ -637,7 +637,7 @@ class TestCpuOptimisations:
                                 listener = VoiceListener(MagicMock(), mock_cfg, MagicMock(), MagicMock())
                                 listener.run()
 
-                                assert mock_class.call_args[1]["cpu_threads"] == 12
+                                assert mock_class.call_args[1]["cpu_threads"] == 8  # more would starve a game
 
     def test_resolved_device_stored_from_ctranslate2(self):
         """The resolved device from CTranslate2 is stored on the listener."""
@@ -1158,8 +1158,10 @@ class TestSampleRateFallback:
                             assert capture_kwargs['blocksize'] == listener._frame_samples
                             expected_samples = round(17640 / device_info['default_samplerate'] * mock_cfg.sample_rate)
                             assert len(utterance_audio) == 1
-                            assert len(utterance_audio[0]) == expected_samples
-                            np.testing.assert_allclose(utterance_audio[0], .1, atol=.001)
+                            spoken, after = np.split(utterance_audio[0], [expected_samples])
+                            assert len(spoken) == expected_samples
+                            np.testing.assert_allclose(spoken[:-1], .1, atol=.001)
+                            np.testing.assert_allclose(after[1:], 0, atol=.001)
 
                             captured = capsys.readouterr()
                             assert "44100" in captured.out

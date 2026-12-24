@@ -444,3 +444,18 @@ def test_turning_off_leaves_time_to_give_up():
 def test_every_request_for_the_island_has_someone_to_answer(world):
     for text in ("desliga o pc quando esse vídeo acabar", "resume isso", "começa a live", "encerra a live", "mostra o chat", "esconde o chat", "liga o celular", "liga os alertas da live"):
         assert world.handles(parse_world(text)[0]) is not None, text
+
+
+# ── the hearing ─────────────────────────────────────────────────────────
+def test_a_microphone_that_is_off_is_shown_and_can_be_tried_again(world):
+    restarted = []
+    world.restart = lambda: restarted.append(True)
+    world.helper.handle({"action": "ear", "state": "loading"})
+    assert world.ear == "loading" and not world.notch._tips
+    world.helper.handle({"action": "ear", "state": "off", "why": "blocked"})
+    tip = world.notch._tips[0]
+    assert world.ear == "off" and "Windows" in tip.title
+    tip.act("again")
+    assert restarted == [True]
+    world.helper.handle({"action": "ear", "state": "ready", "device": "cuda"})
+    assert world.ear == "ready" and not world.notch._tips

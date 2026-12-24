@@ -60,6 +60,39 @@ def is_wake_word_detected(text_lower: str, wake_word: str, aliases: List[str], f
     return False
 
 
+_NAME = "\ue000"      # stands for the assistant's name among the words
+
+
+def _words_and_name(text: str, wake_word: str, aliases: List[str], fuzzy_ratio: float) -> List[str]:
+    """The words said, with every form of the name replaced by one mark."""
+    text = unicodedata.normalize("NFC", text or "").casefold()
+    pattern = _wake_name_pattern(text, wake_word, aliases)
+    if pattern:
+        text = pattern.sub(f" {_NAME} ", text)
+    words = "".join(char if _is_word_character(char) or char == _NAME else " " for char in text).split()
+    return [_NAME if word != _NAME and is_wake_word_detected(word, wake_word, [], fuzzy_ratio) else word for word in words]
+
+
+def is_called_by_name(text: str, wake_word: str, aliases: List[str], fuzzy_ratio: float = 0.78) -> bool:
+    """The name opens the sentence (one short word may come before) or closes it, as when calling someone."""
+    words = _words_and_name(text, wake_word, aliases, fuzzy_ratio)
+    if _NAME not in words:
+        return False
+    first = words.index(_NAME)
+    return first == 0 or words[-1] == _NAME or (first == 1 and len(words[0]) <= 4)
+
+
+def pause_after(text: str, wake_word: str, aliases: List[str], fuzzy_ratio: float = 0.78) -> Optional[float]:
+    """Seconds of silence to wait before answering. None when only the name was said, and the request is still to come."""
+    words = _words_and_name(text, wake_word, aliases, fuzzy_ratio)
+    said = [word for word in words if word != _NAME]
+    if not said:
+        return None
+    if len(said) == 1 and _NAME in words and words[-1] == _NAME:
+        return None if len(said[0]) <= 3 else 1.2  # a greeting, or a one-word order before the name
+    return 0.0
+
+
 def _normalise_control_text(value: str) -> str:
     """Keep composed word content while separating Unicode punctuation."""
     value = unicodedata.normalize("NFC", value).casefold()
@@ -84,10 +117,13 @@ def is_stop_command(text_lower: str, stop_commands: List[str], fuzzy_ratio: floa
         return False
     
     heard = _normalise_control_text(text_lower)
-    commands = [control for command in stop_commands
-                if (control := _normalise_control_text(command))]
     if not heard:
         return False
+    # "word!" is a command only when said alone, for words with another use.
+    if any(command.strip().endswith("!") and heard == _normalise_control_text(command) for command in stop_commands):
+        return True
+    commands = [control for command in stop_commands
+                if not command.strip().endswith("!") and (control := _normalise_control_text(command))]
     for command in commands:
         if f" {command} " in f" {heard} ":
             debug_log(f"stop command detected: {command} in '{heard}'", "voice")

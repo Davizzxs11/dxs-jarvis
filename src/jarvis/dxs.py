@@ -26,7 +26,7 @@ from .config import (
 from .debug import debug_log
 
 # Bumped when the seed gains new keys that existing DXS installs should get.
-DXS_SEED_VERSION = 1
+DXS_SEED_VERSION = 2
 _SEED_MARKER = "dxs_seed_version"
 
 GROQ_KEYS_URL = "https://console.groq.com/keys"
@@ -41,6 +41,16 @@ DXS_SEED_CONFIG: Dict[str, Any] = {
     "embedding_provider": "",
     "wake_word": "jarvis",
     "notch_enabled": True,
+    # Hearing: quick to answer, in Portuguese, and light beside a game.
+    "whisper_language": "pt",
+    "whisper_beam_size": 2,
+    "whisper_compute_type": "int8_float16",
+    "whisper_adapt": True,
+    "endpoint_silence_ms": 500,
+    "voice_min_energy": 0.008,
+    "intent_judge_timeout_sec": 2.5,
+    "stop_commands": ["stop", "quiet", "shush", "silence", "enough", "shut up", "pare", "chega", "silêncio", "cala a boca", "pode parar",
+                      "para de falar", "jarvis para", "para!", "tá bom!", "ok!"],
 }
 
 
@@ -68,7 +78,7 @@ def seed_dxs_config(path: Optional[Path] = None) -> bool:
     )
     for key, value in DXS_SEED_CONFIG.items():
         if key in connection_keys:
-            if not own_server:
+            if not own_server and not seeded:
                 data[key] = value
             continue
         if key not in data or data.get(key) in ("", None):

@@ -43,6 +43,11 @@ GRASS = ("#2fd07a", "#0f9b54")
 STEAM = ("#4aa8ff", "#1b4f8f")
 PHONE = ("#38bdf8", "#1583e0")
 PARTY = ("#ffd21f", "#ff3d9a", "#25d0ff", "#6be36b", "#ffffff")
+EAR_PROBLEMS = {"none": ("Não achei microfone", "Conecta um e tenta de novo."),
+                "gone": ("Perdi o microfone", "Confere se ele está conectado e escolhido no Windows."),
+                "blocked": ("O Windows não me deixou ouvir", "Libera em Privacidade e segurança, Microfone."),
+                "silent": ("O microfone está mudo", "Não chega som nenhum. Confere o botão de mudo dele."),
+                "speech": ("Não consegui preparar a voz", "O modelo de voz não abriu. Digitando eu continuo funcionando.")}
 OFF_SECONDS = 60
 STEADY = 2                    # looks in a row before a video counts as started or over
 AWAY_LOOKS = 60               # another title for this long (an ad is shorter) means the video is over
@@ -117,6 +122,7 @@ class IslandWorld(QObject):
         self._listener: Optional[ActivityListener] = None
         self._listener_token = ""
         self.chat: Optional[LiveChat] = None
+        self.ear = "ready"                       # loading, ready or off, as told by the listener
         self._game = ""
         self._score_timer = self._timer(60_000, self._look_at_match)
         self._steam_timer = self._timer(CHECK_HOURS * 3600 * 1000, self._look_at_prices)
@@ -177,7 +183,29 @@ class IslandWorld(QObject):
     def handles(self, action: str) -> Optional[Callable[[dict], None]]:
         return {"after_video": lambda r: self.off_after_video(), "power": lambda r: self.power(int(r.get("seconds") or 0)), "summary": lambda r: self.summary(),
                 "moments": lambda r: self.moments([str(i) for i in r.get("ids") or []]), "live_on": lambda r: self.air(True), "live_off": lambda r: self.air(False),
-                "chat_on": lambda r: self.open_chat(), "chat_off": lambda r: self.close_chat(), "phone": lambda r: self.phone(), "alerts": lambda r: self.alerts()}.get(action)
+                "chat_on": lambda r: self.open_chat(), "chat_off": lambda r: self.close_chat(), "phone": lambda r: self.phone(), "alerts": lambda r: self.alerts(),
+                "ear": self.hearing}.get(action)
+
+    # ── the hearing ──────────────────────────────────────────────────
+    def hearing(self, told: dict) -> None:
+        """The listener tells how it is, so a dead microphone never looks like a listening one."""
+        state, was = str(told.get("state") or ""), self.ear
+        if state in ("loading", "ready", "off"):
+            self.ear = state
+        if self.notch is None:
+            return
+        if state == "ready":
+            self.notch.drop_tip("ear")
+            if was == "loading" and told.get("device") == "cpu":
+                debug_log("speech is read by the CPU", "desktop")
+        elif state == "off":
+            title, text = EAR_PROBLEMS.get(str(told.get("why")), EAR_PROBLEMS["speech"])
+            self.notch.show_tip(Tip("ear", title, text, "mic", AIR, (("again", "Tentar de novo"), ("ok", "Depois")),
+                                    lambda key: self.restart() if key == "again" else None, 40.0))
+        elif state == "faint":
+            self.notch.show_tip(Tip("ear", "Te ouço bem baixinho", "Aumenta o volume de entrada do microfone no Windows.", "mic", NIGHT, (("ok", "Beleza"),), None, 15.0))
+        elif state == "light":
+            self.notch.show_tip(Tip("ear", "Voz mais leve", "Tava lento pra te entender, troquei por um modelo mais rápido.", "mic", NIGHT, (("ok", "Beleza"),), None, 10.0))
 
     # ── the video ────────────────────────────────────────────────────
     def on_video(self, video) -> None:

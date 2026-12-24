@@ -358,7 +358,16 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("whisper_compute_type", "Compute Type",
       "Quantisation level for inference",
       "whisper", "choice",
-      choices=[("int8", "INT8 (Fast)"), ("float16", "Float16"), ("float32", "Float32")])
+      choices=[("int8", "INT8 (Fast)"), ("int8_float16", "INT8 + Float16 (fastest on a graphics card)"), ("float16", "Float16"), ("float32", "Float32")])
+    f("whisper_language", "Spoken Language",
+      "Language code such as pt. Leave empty to detect it in every sentence",
+      "whisper", "str")
+    f("whisper_beam_size", "Beam Size",
+      "Lower is faster, higher is more careful. A CPU always uses 1",
+      "whisper", "int", min_val=1, max_val=10)
+    f("whisper_adapt", "Lighter Model When Slow",
+      "Change to a smaller model for the session when speech is read slower than it is said",
+      "whisper", "bool")
     f("whisper_min_confidence", "Min Confidence",
       "Filter low-confidence segments (hallucination guard)",
       "whisper", "float", min_val=0.0, max_val=1.0, step=0.05)

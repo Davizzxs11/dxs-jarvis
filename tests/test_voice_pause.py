@@ -141,7 +141,7 @@ def test_pause_resume_during_collection_timeout_discards_old_query(voice, monkey
         voice.set_capture_paused('user', True)
         voice.set_capture_paused('user', False)
         return query
-    monkeypatch.setattr(voice.state_manager, 'check_collection_timeout', lambda: True)
+    monkeypatch.setattr(voice.state_manager, 'check_collection_timeout', lambda speaking: True)
     monkeypatch.setattr(voice.state_manager, 'clear_collection', clear_with_pause)
     engine_run = Mock(return_value='old answer')
     monkeypatch.setattr(engine, 'run_reply_engine', engine_run)
