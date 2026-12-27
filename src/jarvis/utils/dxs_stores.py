@@ -459,8 +459,8 @@ def format_uptime(seconds: float) -> str:
     return f"{minutes} min"
 
 
-def pc_meters(with_gpu: bool = True) -> Dict[str, object]:
-    """CPU, RAM, disk and GPU: what is cheap to read every couple of seconds."""
+def pc_stats(with_gpu: bool = True) -> Dict[str, object]:
+    """CPU, RAM, disk, GPU, uptime and the heaviest processes."""
     import psutil
 
     stats: Dict[str, object] = {"cpu": psutil.cpu_percent(interval=None)}
@@ -472,15 +472,6 @@ def pc_meters(with_gpu: bool = True) -> Dict[str, object]:
         stats.update(disk=disk.percent, disk_used=disk.used, disk_total=disk.total)
     except OSError:
         stats.update(disk=0.0, disk_used=0, disk_total=0)
-    stats["gpu"] = gpu_stats() if with_gpu else None
-    return stats
-
-
-def pc_stats(with_gpu: bool = True) -> Dict[str, object]:
-    """The meters plus uptime and the heaviest processes."""
-    import psutil
-
-    stats = pc_meters(with_gpu)
     try:
         stats["uptime"] = time.time() - psutil.boot_time()
     except Exception:
@@ -498,6 +489,7 @@ def pc_stats(with_gpu: bool = True) -> Dict[str, object]:
     for rss, name in procs:
         merged[name] = merged.get(name, 0) + rss
     stats["top"] = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)[:5]
+    stats["gpu"] = gpu_stats() if with_gpu else None
     return stats
 
 

@@ -47,7 +47,7 @@ def listener(rate=48000):
     obj._whisper_device = "cpu"
     obj._decoding = obj.is_speech_active = False
     obj._last_decode_seconds = obj._gpu_retry_at = obj._request_ended = 0.0
-    obj._lit_since, obj._faint_utterances, obj._gaming = None, 0, False
+    obj._lit_since, obj._faint_utterances = None, 0
     obj._timings = SimpleNamespace(heard=lambda *a: None, sent=lambda *a: None)
     obj._whisper_model_name = "small"
     obj._callback_count = 0

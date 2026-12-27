@@ -2599,14 +2599,6 @@ class SettingsPage(Page):
         self.themes = ThemePicker(self.panel.accent)
         self.themes.chosen.connect(lambda key: self._island({"dxs_island_theme": key}, f"Ilha no tema {THEMES[key].lower()}"))
         clothes.layout().addWidget(self.themes)
-        clothes.layout().addSpacing(10)
-        clothes.layout().addWidget(muted_label("Em volta da ilha"))
-        self.switches: Dict[str, Toggle] = {}
-        self._switch_rows(clothes, (
-            ("dxs_bar", "Barra no topo", "Barra ligada", "Só a ilha no topo"),
-            ("dxs_dock", "Dock embaixo", "Dock ligado", "Sem dock"),
-            ("dxs_hide_taskbar", "Esconder a barra do Windows", "Encosta o mouse embaixo pra ver", "A barra do Windows voltou"),
-            ("dxs_game_mode", "Voz leve no jogo", "Vale quando o Jarvis reiniciar", "Vale quando o Jarvis reiniciar")))
         clothes.layout().addStretch(1)
 
         manner = self._card("Jeito de falar", "chat", COLOURS["chat"])
@@ -2633,8 +2625,6 @@ class SettingsPage(Page):
                                         ("heart", "Guarda-roupa do Pingo", COLOURS["memory"], "wardrobe"),
                                         ("check", "Minhas conquistas", ("#ffd166", "#ffb224"), "trophies"),
                                         ("spark", "Retrospectiva do mês", COLOURS["music"], "recap"),
-                                        ("pc", "Teste de FPS", ("#7a5cff", "#4aa8ff"), "fps_test"),
-                                        ("music", "Letra grande", COLOURS["music"], "big_lyrics"),
                                         ("broom", "Faxina no PC", COLOURS["reminders"], "broom"),
                                         ("chat", "Ligar o celular", ("#38bdf8", "#1583e0"), "phone"),
                                         ("heart", "Alertas da live", ("#ff5c6e", "#d91c3c"), "alerts")):
@@ -2644,7 +2634,8 @@ class SettingsPage(Page):
         manner.layout().addStretch(1)
 
         alone = self._card("Por conta própria", "bell", COLOURS["reminders"])
-        self._switch_rows(alone, (
+        self.switches: Dict[str, Toggle] = {}
+        for key, text, on, off in (
                 ("dxs_notices", "Avisar calor, chuva e downloads", "Te aviso quando precisar", "Sem avisos meus"),
                 ("dxs_copy_help", "Ajudar com o que eu copio", "Copiou um texto, eu apareço", "Não apareço mais quando você copia"),
                 ("dxs_video", "Acompanhar o vídeo", "A ilha segue o vídeo do navegador", "Não sigo mais o vídeo"),
@@ -2659,7 +2650,11 @@ class SettingsPage(Page):
                 ("dxs_shows", "Animações na tela toda", "Fala modo jogo pra ver", "Sem animação na tela"),
                 ("dxs_beat", "Ilha na batida da música", "A ilha segue o som do Spotify", "Ilha sem batida"),
                 ("dxs_opening", "Abertura DXS", "Toca na primeira vez que eu ligar no dia", "Sem abertura"),
-                ("dxs_lyrics", "Letra da música na ilha", "Letra ligada, precisa do Spotify conectado", "Letra desligada")))
+                ("dxs_lyrics", "Letra da música na ilha", "Letra ligada, precisa do Spotify conectado", "Letra desligada")):
+            switch = Toggle(self.panel.accent.name())
+            switch.toggled.connect(lambda state, k=key, a=on, b=off: self._island({k: bool(state)}, a if state else b))
+            self.switches[key] = switch
+            alone.layout().addLayout(_hbox(QLabel(text), switch, stretch_at=1))
         self.leave = QLineEdit()
         self.leave.setPlaceholderText("17:15")
         self.leave.setFixedWidth(82)
@@ -2677,14 +2672,6 @@ class SettingsPage(Page):
 
     def reveal_widgets(self):
         return list(self.cards)
-
-    def _switch_rows(self, card: Card, rows) -> None:
-        """One switch per (config key, text, what to say when on, when off)."""
-        for key, text, on, off in rows:
-            switch = Toggle(self.panel.accent.name())
-            switch.toggled.connect(lambda state, k=key, a=on, b=off: self._island({k: bool(state)}, a if state else b))
-            self.switches[key] = switch
-            card.layout().addLayout(_hbox(QLabel(text), switch, stretch_at=1))
 
     def _card(self, title: str, icon: str, colours: Tuple[str, str]) -> Card:
         card = Card(self.panel.accent.name())

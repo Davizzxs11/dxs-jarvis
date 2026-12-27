@@ -394,36 +394,12 @@ def _clear_corrupted_whisper_cache(error_message: str) -> bool:
 PROBE_MS = 900                 # of a sentence, before asking whether it calls the assistant
 PROBE_LIMIT = 0.7              # a machine slower than this has no time for it
 GPU_RETRY_SECONDS = 300.0
-GAME_LOOK_SECONDS = 5.0
-GAME_MODEL = "small"           # read by the processor while the card belongs to a game
-GAME_THREADS = 4
-AFTER_GAME_SECONDS = 20.0      # the card is taken back only once the game is really gone
 FAINT_BEFORE_WARNING = 4
 
 
 def _cpu_threads() -> int:
     """More than eight threads do not read faster and take the cores of a game."""
     return min(8, os.cpu_count() or 4)
-
-
-def _calm_process(calm: bool) -> None:
-    """Let a game pass first in the queue of the processor, or take the normal place back."""
-    if sys.platform != "win32":
-        return
-    try:
-        import psutil
-
-        psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if calm else psutil.NORMAL_PRIORITY_CLASS)
-    except Exception as exc:
-        debug_log(f"priority not changed ({type(exc).__name__})", "voice")
-
-
-def _free_card(model) -> None:
-    """Give the memory of the card back now, not when Python gets to it."""
-    try:
-        model.model.unload_model()
-    except Exception as exc:
-        debug_log(f"card memory not freed at once ({type(exc).__name__})", "voice")
 
 
 def _tell_ear(state: str, **detail: Any) -> None:
@@ -517,8 +493,6 @@ class VoiceListener(threading.Thread):
         self._ear_problem = ""
         self._timings = VoiceTimings()
         self.transcribe_lock = threading.Lock()  # Shared lock for Whisper model access
-        self._game_home: Optional[tuple] = None  # (model, device, compute) to go back to after the game
-        self._gaming = False
         self._audio_q: queue.Queue = queue.Queue(maxsize=64)
         self._transcription_jobs_q: queue.Queue = queue.Queue(maxsize=8)
         self._transcription_results_q: queue.Queue = queue.Queue(maxsize=8)
@@ -1525,7 +1499,7 @@ class VoiceListener(threading.Thread):
 
     def _report_transcription_performance(self, audio_seconds: float, decode_seconds: float) -> None:
         """Warn once when several usable speech samples decode slower than real time."""
-        if self._slow_transcription_warned or self._gaming:
+        if self._slow_transcription_warned:
             return
         if audio_seconds < 1.0:
             return
@@ -1578,7 +1552,7 @@ class VoiceListener(threading.Thread):
 
     def _try_gpu_again(self) -> None:
         """The card was busy or full: go back to it once it answers, between two sentences."""
-        if self._gaming or time.monotonic() < self._gpu_retry_at or not self._transcription_jobs_q.empty():
+        if time.monotonic() < self._gpu_retry_at or not self._transcription_jobs_q.empty():
             return
         self._gpu_retry_at = time.monotonic() + GPU_RETRY_SECONDS
         try:
@@ -1593,95 +1567,9 @@ class VoiceListener(threading.Thread):
             self._apply_whisper_load_success(self._whisper_model_name, "cuda", compute, "cuda", compute, 0, context="back to the card")
             self._whisper_cpu_recovery_attempted, self._gpu_retry_at = False, 0.0
 
-    # ── a game holds the PC ──────────────────────────────────────────
-    def _watch_games(self, watch, rest: Optional[Callable[[float], None]] = None) -> None:
-        """Give the card and the processor to a game while there is one. Runs in its own thread."""
-        rest = rest or self._rest_until_stop
-        gone_since: Optional[float] = None
-        prepared = False
-        while not self._should_stop:
-            rest(GAME_LOOK_SECONDS)
-            if self._should_stop:
-                break
-            try:
-                playing = watch.look()
-            except Exception as exc:
-                debug_log(f"games not looked for ({type(exc).__name__})", "voice")
-                return
-            if playing:
-                gone_since = None
-                if not self._gaming:
-                    self._make_room_for_game()
-            elif self._gaming:
-                gone_since = gone_since or time.monotonic()
-                if time.monotonic() - gone_since >= AFTER_GAME_SECONDS:
-                    self._take_card_back()
-            elif not prepared:
-                prepared = True
-                self._fetch_game_model()
-        _calm_process(False)
-
-    def _rest_until_stop(self, seconds: float) -> None:
-        end = time.monotonic() + seconds
-        while not self._should_stop and time.monotonic() < end:
-            time.sleep(0.25)
-
-    def _fetch_game_model(self) -> None:
-        """Have the light model on disk before the first game, so that nothing is downloaded during one."""
-        if self._whisper_backend != "faster-whisper" or self._whisper_device != "cuda":
-            return
-        from .model_download import prepare_faster_whisper_model
-
-        try:
-            prepare_faster_whisper_model(GAME_MODEL)
-        except Exception as exc:
-            debug_log(f"model for games not fetched ({type(exc).__name__})", "voice")
-
-    def _make_room_for_game(self) -> None:
-        self._gaming = True
-        _calm_process(True)
-        if self._whisper_backend != "faster-whisper" or self._whisper_device != "cuda":
-            return
-        from .model_download import local_faster_whisper_model
-
-        if not local_faster_whisper_model(GAME_MODEL):
-            debug_log("the model for games is not on disk yet, staying on the card", "voice")
-            return
-        home, threads = (self._whisper_model_name, "cuda", str(self.cfg.whisper_compute_type)), min(GAME_THREADS, _cpu_threads())
-        try:
-            model = _load_faster_whisper_model(GAME_MODEL, device="cpu", compute_type="int8", cpu_threads=threads)
-        except Exception as exc:
-            debug_log(f"model for games not loaded ({type(exc).__name__})", "voice")
-            return
-        with self.transcribe_lock:
-            if self._should_stop:
-                return
-            before, self.model, self._game_home = self.model, model, home
-            self._apply_whisper_load_success(GAME_MODEL, "cpu", "int8", "cpu", "int8", threads, context="a game is open")
-            _free_card(before)
-
-    def _take_card_back(self) -> None:
-        self._gaming = False
-        _calm_process(False)
-        home, self._game_home = self._game_home, None
-        if home is None:
-            return
-        try:
-            model = _load_faster_whisper_model(home[0], device=home[1], compute_type=home[2], cpu_threads=0)
-        except Exception as exc:
-            debug_log(f"the card did not take the voice back ({type(exc).__name__})", "voice")
-            self._whisper_model_name = home[0]
-            self._gpu_retry_at = time.monotonic() + GPU_RETRY_SECONDS
-            return
-        with self.transcribe_lock:
-            if self._should_stop:
-                return
-            self.model = model
-            self._apply_whisper_load_success(home[0], home[1], home[2], home[1], home[2], 0, context="the game is closed")
-
     def _ask_if_called(self) -> None:
         """Read the first moments of a sentence, so that the name is answered before the sentence ends."""
-        if (self._gaming or self._decoding or not self._transcription_jobs_q.empty() or self._last_decode_seconds > PROBE_LIMIT
+        if (self._decoding or not self._transcription_jobs_q.empty() or self._last_decode_seconds > PROBE_LIMIT
                 or self._whisper_backend != "faster-whisper" or self.state_manager.get_state().value != "wake_word"
                 or (self.tts is not None and self.tts.is_speaking())):
             return
@@ -2525,11 +2413,6 @@ class VoiceListener(threading.Thread):
 
             self._start_transcription_worker()
             _tell_ear("ready", device=self._whisper_device or "")
-            if getattr(self.cfg, "dxs_game_mode", False) is True:
-                from ..utils.game_watch import GameWatch
-                from ..utils.windows_pc import get_pc_backend
-
-                threading.Thread(target=self._watch_games, args=(GameWatch(get_pc_backend()),), daemon=True, name="jarvis-games").start()
 
             # Show ready message only after stream is confirmed active
             wake_word = getattr(self.cfg, "wake_word", "jarvis").lower()

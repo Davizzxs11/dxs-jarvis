@@ -140,13 +140,9 @@ class PcBackend:
     def front_window(self) -> Optional[FrontWindow]:
         return None
 
-    def foreground_process(self) -> Tuple[int, str]:
-        """(process, path of its program) of the window in front; the path is "" when Windows does not tell."""
-        return 0, ""
-
     def foreground_program(self) -> str:
-        """Path of the program in front."""
-        return self.foreground_process()[1]
+        """Path of the program in front, "" when unknown."""
+        return ""
 
     def video(self):
         """The ``VideoReader`` of what plays outside Spotify, None when there is no way to know."""
@@ -578,31 +574,18 @@ class WindowsPcBackend(PcBackend):
                 return FrontWindow(title, left, top, right, bottom)
         return None
 
-    def foreground_process(self) -> Tuple[int, str]:
+    def foreground_program(self) -> str:
         import ctypes
         from ctypes import wintypes
+
+        import psutil
 
         pid = wintypes.DWORD()
-        ctypes.windll.user32.GetForegroundWindow.restype = wintypes.HWND
         ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(ctypes.windll.user32.GetForegroundWindow()), ctypes.byref(pid))
-        return pid.value, self.program_path(pid.value) if pid.value else ""
-
-    @staticmethod
-    def program_path(pid: int) -> str:
-        """The executable of a process, "" when Windows does not tell. It also works for games that protect themselves."""
-        import ctypes
-        from ctypes import wintypes
-
-        kernel = ctypes.windll.kernel32
-        kernel.OpenProcess.restype = wintypes.HANDLE
-        handle = kernel.OpenProcess(0x1000, False, pid)  # only the right to ask for its name
-        if not handle:
-            return ""
         try:
-            path, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
-            return path.value if kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size)) else ""
-        finally:
-            kernel.CloseHandle(wintypes.HANDLE(handle))
+            return psutil.Process(pid.value).exe() if pid.value else ""
+        except (psutil.Error, OSError):
+            return ""
 
     def video(self):
         if self._video is False:
@@ -705,8 +688,6 @@ class WindowsPcBackend(PcBackend):
         user32.GetClassNameW(hwnd, cls, 64)
         if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):
             return False
-        if user32.IsZoomed(hwnd) and user32.GetWindowLongW(hwnd, -16) & 0x00C00000 == 0x00C00000:
-            return False  # maximised with its title bar: it fills the screen when the taskbar hides itself
         rect = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         monitor = user32.MonitorFromWindow(hwnd, 2)

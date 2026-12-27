@@ -1,7 +1,3 @@
-1.19.0
-- Barra no topo com programa aberto, clima, rede, volume e relogio.
-- Dock com os seus programas, que se esconde quando uma janela precisa do espaco.
-- Painel rapido no Ctrl+Alt+D: calendario, clima, musica, volume de cada programa e uso do PC.
-- Letra em tela cheia com as cores da capa: fala "mostra a letra grande".
-- Com jogo aberto tudo some e a voz sai da placa de video.
-- Teste de FPS: mostra quanto o Jarvis pesa no seu jogo.
+1.19.1
+- Volta o visual de antes: saem a barra no topo, o dock, o painel rapido e a letra em tela cheia.
+- Todo o resto fica igual a versao 1.18.1.
