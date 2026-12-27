@@ -346,3 +346,23 @@ def test_island_fonts_ship_with_the_app(qapp):
 
     assert QFontInfo(sans(15)).family().startswith("DXS")
     assert QFontInfo(tight(40)).family().startswith("DXS")
+
+
+def test_the_island_takes_its_place_above_the_others_at_every_look(qapp, monkeypatch):
+    from desktop_app.notch import NotchWindow
+    from jarvis.utils import windows_pc
+
+    lifted = []
+
+    class Backend(windows_pc.PcBackend):
+        def keep_on_top(self, handle):
+            lifted.append(handle)
+
+    monkeypatch.setattr(windows_pc, "get_pc_backend", Backend)
+    island = NotchWindow()
+    island.show()
+    island._on_pc_polled(None, False)
+    assert len(lifted) == 1
+    island._on_pc_polled(None, True)  # a game covers the screen: the island is gone, there is nothing to lift
+    assert len(lifted) == 1 and not island.isVisible()
+    island.close()

@@ -2435,10 +2435,13 @@ class JarvisSystemTray:
     # ── the screen, copied text, files, scenes and notices ───────────
     def _start_helper(self) -> None:
         from jarvis.config import load_settings
+        from jarvis.utils.desk_leftovers import give_back
+        from jarvis.utils.dxs_stores import data_dir
         from jarvis.utils.windows_pc import get_pc_backend
         from desktop_app.island_helper import IslandHelper
 
         if getattr(self, "island_helper", None) is None:
+            give_back(data_dir())
             self.island_helper = IslandHelper(
                 lambda: getattr(self, "notch_window", None), load_settings, get_pc_backend(),
                 busy=lambda: bool(getattr(self, "order_desk", None) is not None and self.order_desk.active),

@@ -124,6 +124,9 @@ class PcBackend:
     def foreground_is_fullscreen(self) -> bool:
         return False
 
+    def keep_on_top(self, handle: int) -> None:
+        """Put a window above all others again, without giving it the keyboard."""
+
     def close_tab(self, query: Optional[str], browser: Optional[str] = None) -> Optional[str]:
         raise PcControlError("Fechar abas só funciona no Windows.")
 
@@ -674,6 +677,13 @@ class WindowsPcBackend(PcBackend):
         return self._shutdown("/a")
 
     # ── fullscreen detection ─────────────────────────────────────────
+    def keep_on_top(self, handle: int) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        # not moved, not resized, not activated
+        ctypes.windll.user32.SetWindowPos(wintypes.HWND(handle), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+
     def foreground_is_fullscreen(self) -> bool:
         try:
             import ctypes
@@ -688,6 +698,8 @@ class WindowsPcBackend(PcBackend):
         user32.GetClassNameW(hwnd, cls, 64)
         if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):
             return False
+        if user32.IsZoomed(hwnd) and user32.GetWindowLongW(hwnd, -16) & (0x00C00000 | 0x00040000):
+            return False  # an ordinary maximised window: it covers the whole screen when the taskbar hides itself
         rect = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         monitor = user32.MonitorFromWindow(hwnd, 2)

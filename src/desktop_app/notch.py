@@ -1441,7 +1441,9 @@ class NotchWindow(QWidget):
             elif self._wants_visible:
                 QWidget.show(self)
         if self.isVisible():
-            self.raise_()
+            from jarvis.utils.windows_pc import get_pc_backend
+
+            get_pc_backend().keep_on_top(int(self.winId() or 0))
 
     def _notice_song(self) -> None:
         """A new song stretches its drop to say its name."""

@@ -23,6 +23,9 @@ Qt WebEngine, because it is always on. Modes, in priority order:
   up to two lines and buttons. The time left runs around its close button and
   stops under the mouse. A newer tip of the same kind replaces the older one,
   an answer or the voice comes first, and it never shows over a full screen.
+- **Above the programs**: at every look (1.5 s) the island is put back above the
+  other windows. An ordinary maximised window is not a full screen, even when it
+  covers the whole monitor because the taskbar hides itself; a game or a video is.
 - **Panel** (the mouse resting 110 ms, or `Ctrl+Alt+J`): rows arrive one after
   another. Big clock with date and next reminder; weather tile with a living
   sky (opens the briefing); player on a blurred copy of the cover, with a wavy

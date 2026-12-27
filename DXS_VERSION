@@ -1,3 +1,4 @@
-1.19.1
-- Volta o visual de antes: saem a barra no topo, o dock, o painel rapido e a letra em tela cheia.
-- Todo o resto fica igual a versao 1.18.1.
+1.19.2
+- A ilha fica por cima dos programas maximizados mesmo com a barra do Windows escondida.
+- Se outro programa passar na frente dela, ela volta sozinha.
+- Devolve o espaco no topo e a barra do Windows se a versao 1.19.0 deixou algo preso.
