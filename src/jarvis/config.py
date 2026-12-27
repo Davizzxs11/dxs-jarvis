@@ -347,6 +347,8 @@ class Settings:
     dxs_video_fullscreen: bool
     dxs_beat: bool
     dxs_opening: bool
+    dxs_over_games: bool
+    dxs_gone_in_games: list[str]
 
 
 
@@ -824,6 +826,8 @@ def get_default_config() -> Dict[str, Any]:
         "dxs_sounds": True,  # The sounds of DXS Jarvis
         "dxs_shows": True,  # Scenes and the count of the live over the whole screen
         "dxs_opening": True,  # The DXS opening, on the first start of the day
+        "dxs_over_games": True,  # The island stays above games
+        "dxs_gone_in_games": [],  # Except in these (names of their programs)
     }
 
 
@@ -1230,4 +1234,6 @@ def load_settings() -> Settings:
         dxs_shows=bool(merged.get("dxs_shows", True)),
         dxs_beat=bool(merged.get("dxs_beat", True)),
         dxs_opening=bool(merged.get("dxs_opening", True)),
+        dxs_over_games=bool(merged.get("dxs_over_games", True)),
+        dxs_gone_in_games=[str(name).strip().lower() for name in merged.get("dxs_gone_in_games") or [] if str(name).strip()],
     )

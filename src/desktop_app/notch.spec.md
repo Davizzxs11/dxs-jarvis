@@ -66,7 +66,15 @@ progress, every three seconds), otherwise from the Spotify window title.
 tray offers "Mostrar barra DXS" to bring it back. `notch_accent_colour`
 accepts `#rrggbb` and falls back to the DXS violet. With
 `notch_hide_in_fullscreen` it hides while the foreground window covers the
-whole monitor, except during a reminder or a live activity.
+whole monitor, except during a reminder, a live activity or a game.
+
+Over a game (`dxs_over_games`) it stays, animated as usual, and mouse clicks go
+through it to the game; hovering does not open it and notices wait until the
+game leaves the screen. It is gone in the games of `dxs_gone_in_games`, filled by
+"some nesse jogo" and emptied by "fica nesse jogo" while the game is open. A
+program is a game unless `jarvis/utils/game_watch.py` names it; one that hides
+its name is a game. A game in exclusive full screen draws over everything, so it
+has to run in a borderless window.
 
 ### Themes (`island_themes.py`, `jarvis/utils/scenes.py`)
 

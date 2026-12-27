@@ -2549,7 +2549,7 @@ class SettingsPage(Page):
         self.fullscreen = Toggle(panel.accent.name())
         self.fullscreen.toggled.connect(lambda on: self._save({"notch_hide_in_fullscreen": bool(on)},
                                                               "Ilha some em tela cheia" if on else "Ilha fica em tela cheia"))
-        look.layout().addLayout(_hbox(QLabel("Sumir em jogos e vídeos"), self.fullscreen, stretch_at=1))
+        look.layout().addLayout(_hbox(QLabel("Sumir em tela cheia"), self.fullscreen, stretch_at=1))
         look.layout().addStretch(1)
 
         voice = self._card("Voz do Jarvis", "mic", COLOURS["music"])
@@ -2642,6 +2642,7 @@ class SettingsPage(Page):
                 ("dxs_video_pauses_music", "Vídeo pausa a música", "O Spotify espera o vídeo acabar", "Vídeo e música juntos"),
                 ("dxs_duck", "Abaixar o som quando eu falo", "Abaixo o som pra você me ouvir", "Não mexo mais no som"),
                 ("dxs_score", "Gols do meu time", "Te aviso de cada gol", "Sem avisos de gol"),
+                ("dxs_over_games", "Ficar por cima dos jogos", "Em jogo pesado fala: some nesse jogo", "Some em todos os jogos"),
                 ("dxs_fps", "FPS no jogo", "Precisa do RivaTuner aberto", "Sem FPS na ilha"),
                 ("dxs_video_fullscreen", "Ficar no vídeo em tela cheia", "Fico por cima do vídeo, bem de leve", "Sumo em qualquer tela cheia"),
                 ("dxs_pet", "Pingo na ilha", "O Pingo tá na ilha", "O Pingo foi descansar"),

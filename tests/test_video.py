@@ -227,7 +227,7 @@ def test_the_buttons_of_the_player_command_the_video(island):
     assert island.sent[-1] == ("toggle", 0) and not island._video.playing
 
 
-def test_the_island_stays_over_a_video_and_leaves_a_game_alone(island, monkeypatch):
+def test_the_island_is_faint_over_a_video_and_not_over_a_game(island, monkeypatch):
     chrome, game = r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"D:\steamapps\common\ETS2\eurotrucks2.exe"
     island.show()
     island.video_in_fullscreen = True
@@ -235,7 +235,7 @@ def test_the_island_stays_over_a_video_and_leaves_a_game_alone(island, monkeypat
     island._on_pc_polled(None, True, chrome)
     assert island.isVisible() and island._over_video
     island._on_pc_polled(None, True, game)
-    assert not island.isVisible()
+    assert island.isVisible() and not island._over_video
     island._on_pc_polled(None, False, "")
     assert island.isVisible() and not island._over_video
     island.video_in_fullscreen = False

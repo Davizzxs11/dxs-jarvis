@@ -127,6 +127,9 @@ class PcBackend:
     def keep_on_top(self, handle: int) -> None:
         """Put a window above all others again, without giving it the keyboard."""
 
+    def pass_clicks(self, handle: int, on: bool) -> None:
+        """Let the mouse go through a window to what is under it."""
+
     def close_tab(self, query: Optional[str], browser: Optional[str] = None) -> Optional[str]:
         raise PcControlError("Fechar abas só funciona no Windows.")
 
@@ -581,14 +584,19 @@ class WindowsPcBackend(PcBackend):
         import ctypes
         from ctypes import wintypes
 
-        import psutil
-
+        user32, kernel = ctypes.windll.user32, ctypes.windll.kernel32
+        user32.GetForegroundWindow.restype, kernel.OpenProcess.restype = wintypes.HWND, wintypes.HANDLE
         pid = wintypes.DWORD()
-        ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(ctypes.windll.user32.GetForegroundWindow()), ctypes.byref(pid))
-        try:
-            return psutil.Process(pid.value).exe() if pid.value else ""
-        except (psutil.Error, OSError):
+        user32.GetWindowThreadProcessId(wintypes.HWND(user32.GetForegroundWindow()), ctypes.byref(pid))
+        # only the right to ask for its name: games that protect themselves still give that
+        handle = kernel.OpenProcess(0x1000, False, pid.value) if pid.value else None
+        if not handle:
             return ""
+        try:
+            path, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            return path.value if kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size)) else ""
+        finally:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
 
     def video(self):
         if self._video is False:
@@ -683,6 +691,16 @@ class WindowsPcBackend(PcBackend):
 
         # not moved, not resized, not activated
         ctypes.windll.user32.SetWindowPos(wintypes.HWND(handle), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+
+    def pass_clicks(self, handle: int, on: bool) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        user32, through = ctypes.windll.user32, 0x20
+        style = user32.GetWindowLongW(wintypes.HWND(handle), -20)
+        wanted = style | through if on else style & ~through
+        if wanted != style:
+            user32.SetWindowLongW(wintypes.HWND(handle), -20, wanted)
 
     def foreground_is_fullscreen(self) -> bool:
         try:

@@ -123,8 +123,14 @@ def _build_field_metadata() -> List[FieldMeta]:
       "Cor da barra em hexadecimal, por exemplo #8b5cf6",
       "dxs", "str")
     f("notch_hide_in_fullscreen", "Esconder em tela cheia",
-      "Esconde a barra enquanto um jogo ou vídeo está em tela cheia",
+      "Esconde a barra enquanto algo está em tela cheia. Os jogos têm a opção deles",
       "dxs", "bool")
+    f("dxs_over_games", "Ficar por cima dos jogos",
+      "A ilha continua na tela durante o jogo e o clique passa por ela. O jogo precisa estar em janela sem bordas",
+      "dxs", "bool")
+    f("dxs_gone_in_games", "Jogos em que ela some",
+      "Nome do programa do jogo, um por linha (ex.: gta5). Ou fala 'some nesse jogo' durante a partida",
+      "dxs", "list")
     f("whatsapp_contacts", "Contatos do WhatsApp",
       "Um por linha no formato 'nome -> número com DDI e DDD' "
       "(ex.: 'mãe -> 5511999999999')",

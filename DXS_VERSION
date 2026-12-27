@@ -1,4 +1,4 @@
-1.19.2
-- A ilha fica por cima dos programas maximizados mesmo com a barra do Windows escondida.
-- Se outro programa passar na frente dela, ela volta sozinha.
-- Devolve o espaco no topo e a barra do Windows se a versao 1.19.0 deixou algo preso.
+1.19.3
+- A ilha fica por cima dos jogos, animada, e o clique passa por ela.
+- Em jogo pesado, fala "some nesse jogo" e ela lembra. "Fica nesse jogo" desfaz.
+- O jogo precisa estar em janela sem bordas.

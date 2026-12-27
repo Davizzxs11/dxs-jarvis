@@ -40,6 +40,8 @@ _SIMPLE = (
     ("sounds", True, re.compile(r"(?:liga|ligue|ativa|volta)\s+(?:os\s+|seus\s+)?sons(?:\s+(?:do\s+jarvis|dxs|da\s+ilha))?")),
     ("sounds", False, re.compile(r"(?:desliga|desligue|desativa|tira|para\s+com)\s+(?:os\s+|seus\s+)?sons(?:\s+(?:do\s+jarvis|dxs|da\s+ilha))?")),
     ("opening", None, re.compile(r"(?:mostra|toca|passa|ver)\s+(?:a\s+)?abertura(?:\s+(?:da\s+)?dxs)?")),
+    ("in_game", False, re.compile(r"(?:some|suma|se\s+esconde|(?:se\s+)?esconda(?:\s+se)?|esconde(?:\s+a\s+ilha)?|fica\s+escondido)\s+(?:n|d)(?:ess|est)e\s+jogo")),
+    ("in_game", True, re.compile(r"(?:fica|fique|volta|volte|aparece|apareca|mostra\s+a\s+ilha)\s+(?:(?:por\s+cima|em\s+cima)\s+d|n|pr[ao]\s+)(?:ess|est)e\s+jogo")),
     ("routines", None, re.compile(_SHOW + r"(?:minhas\s+)?rotinas")),
 )
 _FORGET = re.compile(r"(?:esquece|esqueca|apaga|apague|remove|exclui|tira)\s+a\s+rotina\s+(?:do\s+|da\s+|de\s+)?(?P<phrase>.+)")
@@ -147,6 +149,22 @@ def _played(when: str, log: LifeLog) -> str:
     return f"Você jogou {spoken_minutes(data['jogo'])} {said}. {top}."
 
 
+def _in_game(stay: bool, save: Callable[[dict], object], tell: Callable[..., None]) -> str:
+    """Remember whether the island stays above the game that is open now."""
+    from ..config import load_settings
+    from ..utils.game_watch import game_name
+    from ..utils.windows_pc import get_pc_backend
+
+    pc = get_pc_backend()
+    name = game_name(pc.foreground_program()) if pc.foreground_is_fullscreen() else ""
+    if not name:
+        return "Não tô vendo jogo em tela cheia agora. Me fala isso com ele aberto."
+    others = [game for game in load_settings().dxs_gone_in_games if game != name]
+    save({"dxs_gone_in_games": others if stay else others + [name], **({"dxs_over_games": True} if stay else {})})
+    tell("choices")
+    return "Fico por cima desse." if stay else "Beleza, nesse eu sumo. Pra voltar, fala: fica nesse jogo."
+
+
 def run_tool(request: Request, tell: Callable[..., None], save: Callable[[dict], object], do_step: Callable[[str], Optional[str]],
              data_dir=None) -> str:
     """Do it and say what was done. ``do_step`` runs one step of a routine."""
@@ -215,6 +233,8 @@ def run_tool(request: Request, tell: Callable[..., None], save: Callable[[dict],
         save({"dxs_pet": bool(detail)})
         tell("choices")
         return "O Pingo tá aqui." if detail else "O Pingo foi descansar."
+    if what == "in_game":
+        return _in_game(bool(detail), save, tell)
     if what == "sounds":
         save({"dxs_sounds": bool(detail)})
         tell("choices")

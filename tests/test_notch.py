@@ -348,21 +348,69 @@ def test_island_fonts_ship_with_the_app(qapp):
     assert QFontInfo(tight(40)).family().startswith("DXS")
 
 
-def test_the_island_takes_its_place_above_the_others_at_every_look(qapp, monkeypatch):
-    from desktop_app.notch import NotchWindow
+class Lifts:
+    """A PC that writes down what is done to the window of the island."""
+
+    def __init__(self):
+        self.lifted, self.through = [], []
+
+    def keep_on_top(self, handle):
+        self.lifted.append(handle)
+
+    def pass_clicks(self, handle, on):
+        self.through.append(on)
+
+
+@pytest.fixture
+def lifts(monkeypatch):
     from jarvis.utils import windows_pc
 
-    lifted = []
+    pc = Lifts()
+    monkeypatch.setattr(windows_pc, "get_pc_backend", lambda: pc)
+    return pc
 
-    class Backend(windows_pc.PcBackend):
-        def keep_on_top(self, handle):
-            lifted.append(handle)
 
-    monkeypatch.setattr(windows_pc, "get_pc_backend", Backend)
+def test_the_island_takes_its_place_above_the_others_at_every_look(qapp, lifts):
+    from desktop_app.notch import NotchWindow
+
     island = NotchWindow()
     island.show()
-    island._on_pc_polled(None, False)
-    assert len(lifted) == 1
-    island._on_pc_polled(None, True)  # a game covers the screen: the island is gone, there is nothing to lift
-    assert len(lifted) == 1 and not island.isVisible()
+    island._on_pc_polled(None, False, "C:/x/chrome.exe")
+    assert len(lifts.lifted) == 1 and lifts.through == [False]
+    island._on_pc_polled(None, True, "C:/x/vlc.exe")  # a film covers the screen: the island is gone, there is nothing to lift
+    assert len(lifts.lifted) == 1 and not island.isVisible()
+    island.close()
+
+
+@pytest.mark.parametrize("program", ["D:\\Jogos\\GTA5.exe", ""])  # one that protects itself gives no name
+def test_the_island_stays_above_a_game_and_leaves_the_mouse_to_it(qapp, lifts, program):
+    from desktop_app.notch import NotchWindow, Tip
+
+    island = NotchWindow()
+    island.show()
+    island._hovered = True
+    island.show_tip(Tip("dica", "Oi", "tudo bem"))
+    island._on_pc_polled(None, True, program)
+    assert island.isVisible() and lifts.through == [True] and island._mode() == "bar"
+    island.show_reply("Oi", "Resposta")  # an answer still shows
+    assert island._mode() == "reply"
+    island._reply = None
+    island._on_pc_polled(None, False, "C:/x/chrome.exe")
+    assert lifts.through[-1] is False and island._mode() == "tip"
+    island.close()
+
+
+def test_the_island_is_gone_in_the_games_the_user_chose(qapp, lifts):
+    from desktop_app.notch import NotchWindow
+
+    island = NotchWindow()
+    island.gone_in = ["gta5"]
+    island.show()
+    island._on_pc_polled(None, True, "D:/Jogos/GTA5.exe")
+    assert not island.isVisible()
+    island._on_pc_polled(None, True, "D:/Jogos/Celeste.exe")
+    assert island.isVisible()
+    island.over_games = False
+    island._on_pc_polled(None, True, "D:/Jogos/Celeste.exe")
+    assert not island.isVisible()
     island.close()

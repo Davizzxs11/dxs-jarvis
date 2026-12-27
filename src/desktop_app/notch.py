@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import QApplication, QLineEdit, QMenu, QWidget
 from jarvis.activity import JarvisState, get_jarvis_state
 from jarvis.debug import debug_log
 from jarvis.utils.briefing import date_spoken
+from jarvis.utils.game_watch import game_name
 from jarvis.utils.lyrics import LyricBook, line_at
 from jarvis.utils.scenes import theme_for
 from jarvis.utils.video_extras import clock, song_of
@@ -551,6 +552,9 @@ class NotchWindow(QWidget):
         self._over_video = False                           # staying over a video in full screen
         self.fps_text = ""                                 # shown alone over a game while there is a number
         self._over_game = False
+        self.over_games = True                             # stay above games, except those in ``gone_in``
+        self.gone_in: List[str] = []
+        self._above_full = False                           # a game or another program covers the screen under the island
         self.live_since: Optional[float] = None            # on the air since (monotonic)
         self._last_song = ""
         self._announce_until = 0.0
@@ -916,7 +920,7 @@ class NotchWindow(QWidget):
             return "bar"
         if self._over_game and self.fps_text:
             return "fps"
-        if self._tips and not self._composing() and not self._reply_active() and self._state not in _VOICE_STATES + _BUSY_STATES:
+        if self._tips and not self._above_full and not self._composing() and not self._reply_active() and self._state not in _VOICE_STATES + _BUSY_STATES:
             return "tip"
         if (self._hovered and not self._hover_blocked) or self._composing():
             return "panel"
@@ -1433,7 +1437,13 @@ class NotchWindow(QWidget):
         self._over_video = watching
         self._over_game = bool(fullscreen and not watching and self.fps_text and not busy)
         self.front_seen.emit("" if watching else front, bool(fullscreen))
-        suppress = bool(fullscreen and self.hide_in_fullscreen and not busy and not watching and not self._over_game)
+        game = "?" if not front else game_name(front)      # one that gives no name protects itself: a game
+        stays = self.over_games and game and game not in self.gone_in
+        suppress = bool(fullscreen and self.hide_in_fullscreen and not busy and not watching and not self._over_game and not stays)
+        above = bool(fullscreen and not watching and not suppress)
+        if above and not self._above_full:
+            self._near = self._hovered = False             # the mouse belongs to the game now
+        self._above_full = above
         if suppress != self._suppressed_by_fullscreen:
             self._suppressed_by_fullscreen = suppress
             if suppress:
@@ -1443,7 +1453,9 @@ class NotchWindow(QWidget):
         if self.isVisible():
             from jarvis.utils.windows_pc import get_pc_backend
 
-            get_pc_backend().keep_on_top(int(self.winId() or 0))
+            handle = int(self.winId() or 0)
+            get_pc_backend().keep_on_top(handle)
+            get_pc_backend().pass_clicks(handle, above and self._mode() not in ("alert", "order", "panel"))
 
     def _notice_song(self) -> None:
         """A new song stretches its drop to say its name."""

@@ -188,6 +188,7 @@ class IslandHelper(QObject):
         if notch is not None:
             notch.lyrics_on = bool(cfg.dxs_lyrics)
             notch.set_theme(cfg.dxs_island_theme)
+            notch.over_games, notch.gone_in = bool(cfg.dxs_over_games), list(cfg.dxs_gone_in_games)
             notch.video_on, notch.video_in_fullscreen = bool(cfg.dxs_video), bool(cfg.dxs_video_fullscreen)
             if not self._attached:
                 self._attached = True

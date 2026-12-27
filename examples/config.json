@@ -167,5 +167,7 @@
   "dxs_volume": true,
   "dxs_sounds": true,
   "dxs_shows": true,
-  "dxs_opening": true
+  "dxs_opening": true,
+  "dxs_over_games": true,
+  "dxs_gone_in_games": []
 }
