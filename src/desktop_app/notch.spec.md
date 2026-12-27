@@ -251,6 +251,60 @@ something to watch.
 - **FPS** (`game_fps.py`, `dxs_fps`): read from RivaTuner's shared memory for
   the program in front in full screen; without it there is no number.
 
+### Desk (`desk.py`, `desk_bar.py`, `desk_dock.py`, `desk_dash.py`, `jarvis/utils/desk_pc.py`)
+
+`Desk` owns the parts around the island; each has its own switch.
+
+- **Lightness**: a program covering the screen hides everything at once and
+  stops every timer. The bar repaints when a fact it shows changes, at least
+  once a minute; the dock has frames only under the mouse or while sliding; the
+  quick panel reads and draws only while open. Windows is read by a worker
+  every 2 s, never by the thread that paints. There is no keyboard or mouse hook.
+- **Bar** (`dxs_bar`): two pieces of glass beside the island. Left: Jarvis (opens
+  the panel), the window in front, the big lyrics when a song plays. Right:
+  weather, network, volume (wheel changes it), battery, notices, day and clock
+  (opens the quick panel). Network and notices open the panels of Windows
+  itself; the icons of its tray are not copied. An AppBar strip keeps maximised
+  windows below it and is given back when it is switched off or the app ends.
+- **Dock** (`dxs_dock`, `dxs_dock_pins`): programs kept there, by default the
+  ones pinned to the Windows taskbar, then the other open ones in the order they
+  appeared. A click opens, brings the next window or minimises the only one; the
+  middle button opens another; the right button lists windows and keeps or
+  removes. It hides while any window overlaps its place and returns when the
+  mouse rests 140 ms on the 3 px strip at the edge.
+- **Windows taskbar** (`dxs_hide_taskbar`): only the auto-hide option of Windows.
+  How it was is written to `barra-do-windows.json` and restored when switched
+  off, at the end, or at the next start after a crash.
+- **Quick panel** (`dxs_panel_shortcut`, clock, "abre o painel rápido"): month with
+  reminder days marked, weather, song, volume of each program, PC meters. It
+  closes when it loses the keyboard. A dragged volume sends one change at a time
+  and only the newest waits.
+
+### Big lyrics (`big_lyrics.py`)
+
+The line being sung over the whole screen, laid out as a poster in one of four
+ways, each word arriving in its share of the line, in the colours of the cover.
+Words and background are drawn once per line and per song. It works with
+`dxs_lyrics` off, refuses to open over a full screen program and closes by
+itself when a game takes the screen. Click, Esc or the button closes it.
+
+### Games (`jarvis/utils/game_watch.py`)
+
+A program covering the screen is a game unless `NOT_GAMES` names it; one that
+hides its name counts as a game. A maximised window with a title bar never
+covers the screen. With a game in front the island takes one look in four at
+video and song and stops following the volume. The hearing has its own rule, see
+`listening.spec.md`.
+
+### FPS test (`fps_check.py`, `jarvis/utils/fps_test.py`)
+
+Two stretches of 45 s of the same scene, Jarvis open and closed, noted by
+PresentMon 2.3.1 (Intel, MIT licence; only the file with the known SHA-256 runs,
+and Windows asks the user first). A process of its own marks the stretches with
+beeps, asks the app to close through a file and opens it again once nothing
+covers the screen. A difference within the variation of the game itself is
+reported as none. The numbers go to `logs/fps.txt`.
+
 ### Phone (`jarvis/utils/phone_bot.py`, daemon)
 
 A Telegram bot of the user's own, polled by the daemon. The key is typed in the

@@ -52,7 +52,7 @@ class Pc(PcBackend):
 
 def settings(**changes):
     values = dict(dxs_copy_help=False, dxs_notices=False, dxs_leave_time="", dxs_lyrics=False, dxs_island_theme="padrao", dxs_pet=False, dxs_beat=False, dxs_video=True,
-                  dxs_video_fullscreen=False, dxs_video_pauses_music=True, dxs_duck=False, dxs_score=False, dxs_team="", dxs_fps=False, dxs_se_token="", dxs_pet_wear="auto", dxs_volume=False, dxs_sounds=False, dxs_shows=False,
+                  dxs_video_fullscreen=False, dxs_video_pauses_music=True, dxs_duck=False, dxs_score=False, dxs_team="", dxs_fps=False, dxs_se_token="", dxs_pet_wear="auto", dxs_volume=False, dxs_sounds=False, dxs_bar=False, dxs_dock=False, dxs_dock_pins=[], dxs_hide_taskbar=False, dxs_panel_shortcut="", dxs_shows=False,
                   dxs_kick="", dxs_twitch="", dxs_youtube="", dxs_phone_key="", dxs_phone_chat="", dxs_phone_code="")
     return SimpleNamespace(**{**values, **changes})
 

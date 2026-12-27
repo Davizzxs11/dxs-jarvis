@@ -347,6 +347,12 @@ class Settings:
     dxs_video_fullscreen: bool
     dxs_beat: bool
     dxs_opening: bool
+    dxs_game_mode: bool
+    dxs_bar: bool
+    dxs_dock: bool
+    dxs_dock_pins: list[str]
+    dxs_hide_taskbar: bool
+    dxs_panel_shortcut: str
 
 
 
@@ -824,6 +830,12 @@ def get_default_config() -> Dict[str, Any]:
         "dxs_sounds": True,  # The sounds of DXS Jarvis
         "dxs_shows": True,  # Scenes and the count of the live over the whole screen
         "dxs_opening": True,  # The DXS opening, on the first start of the day
+        "dxs_game_mode": True,  # The voice leaves the graphics card while a game is open
+        "dxs_bar": True,  # The top bar, at the sides of the island
+        "dxs_dock": True,  # The dock with the programs, at the bottom
+        "dxs_dock_pins": [],  # Programs kept in the dock (empty: the ones on the Windows taskbar)
+        "dxs_hide_taskbar": False,  # The Windows taskbar slides away until the mouse touches the edge
+        "dxs_panel_shortcut": "ctrl+alt+d",  # Opens the quick panel (empty: none)
     }
 
 
@@ -1230,4 +1242,10 @@ def load_settings() -> Settings:
         dxs_shows=bool(merged.get("dxs_shows", True)),
         dxs_beat=bool(merged.get("dxs_beat", True)),
         dxs_opening=bool(merged.get("dxs_opening", True)),
+        dxs_game_mode=bool(merged.get("dxs_game_mode", True)),
+        dxs_bar=bool(merged.get("dxs_bar", True)),
+        dxs_dock=bool(merged.get("dxs_dock", True)),
+        dxs_dock_pins=[str(path) for path in merged.get("dxs_dock_pins") or [] if isinstance(path, str)][:18],
+        dxs_hide_taskbar=bool(merged.get("dxs_hide_taskbar", False)),
+        dxs_panel_shortcut=str(merged.get("dxs_panel_shortcut", "ctrl+alt+d") or "").strip().lower(),
     )

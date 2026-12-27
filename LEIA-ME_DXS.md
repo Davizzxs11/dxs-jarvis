@@ -91,6 +91,16 @@ Fala **"mostra as frescuras"** (ou clica em **Ver todas as animações**, nas Co
 - **Alertas da live**: "liga os alertas da live" e cola o JWT Token do StreamElements. Novo seguidor, inscrito e doação aparecem na ilha.
 - **FPS**: "mostra o FPS". Precisa do MSI Afterburner aberto, com o RivaTuner.
 
+### Barra, dock e painel rápido
+
+- **Barra no topo**: programa aberto de um lado da ilha, e do outro clima, rede, volume, avisos e relógio. A rodinha do mouse em cima do volume muda ele.
+- **Dock**: seus programas embaixo, os mesmos que estão fixados na barra do Windows, mais os que estão abertos. Botão direito mantém, tira ou fecha. Quando uma janela precisa do espaço ele se esconde, e volta se você encostar o mouse na beirada de baixo.
+- **Painel rápido**: clique no relógio, ou **Ctrl + Alt + D**. Calendário, clima, música, volume de cada programa e uso do PC.
+- **Letra grande**: "mostra a letra grande", ou a notinha na barra. A letra toma a tela toda com as cores da capa. Clique ou Esc fecha.
+- **Barra do Windows**: fica como está. "Esconde a barra de tarefas" usa a opção do próprio Windows, e "mostra a barra de tarefas" devolve.
+- **No jogo**: com um jogo em tela cheia, tudo isso some e para de desenhar, e a voz sai da placa de vídeo. Ele demora um pouco mais pra te entender, e volta ao normal quando o jogo fecha.
+- **Teste de FPS**: "faz o teste de FPS". Ele mede o seu jogo com o Jarvis aberto e fechado e te fala a diferença. Dura uns 3 minutos e o Windows pede permissão pro medidor, o PresentMon da Intel.
+
 ### Celular
 
 "Liga o celular" mostra o passo a passo: você cria um bot seu no Telegram, de graça, cola a chave na ilha e manda pro bot o código que aparecer. Só o seu celular é atendido, e só com o PC ligado. O que passa por ali passa pelo Telegram, então O.S. e senha do Wi-Fi ele só faz no PC. A chave do bot e o token da live ficam só neste PC: não mande pra ninguém.

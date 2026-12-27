@@ -206,6 +206,24 @@ def _build_field_metadata() -> List[FieldMeta]:
     f("dxs_opening", "Abertura DXS",
       "Uma abertura curta na primeira vez que o Jarvis liga no dia. Um clique pula",
       "dxs", "bool")
+    f("dxs_game_mode", "Voz leve durante o jogo",
+      "Com um jogo aberto, a voz sai da placa de vídeo e usa o processador. Demora um pouco mais pra entender. Vale depois de reiniciar o Jarvis",
+      "dxs", "bool")
+    f("dxs_bar", "Barra no topo",
+      "Programa aberto, clima, rede, volume e relógio dos lados da ilha. Some em tela cheia",
+      "dxs", "bool")
+    f("dxs_dock", "Dock",
+      "Seus programas embaixo. Se esconde quando uma janela precisa do espaço, e volta com o mouse na beirada",
+      "dxs", "bool")
+    f("dxs_dock_pins", "Programas do dock",
+      "Caminhos dos programas ou atalhos, um por linha. Vazio usa os que estão fixados na barra do Windows",
+      "dxs", "list")
+    f("dxs_hide_taskbar", "Esconder a barra do Windows",
+      "Usa a opção do próprio Windows: ela volta quando o mouse encosta na beirada",
+      "dxs", "bool")
+    f("dxs_panel_shortcut", "Atalho do painel rápido",
+      "Teclas juntas, como ctrl+alt+d. Vazio desliga",
+      "dxs", "str")
     f("dxs_lyrics", "Letra da música na ilha",
       "Mostra a letra no tempo da música do Spotify. O nome da música é consultado no LRCLIB",
       "dxs", "bool")

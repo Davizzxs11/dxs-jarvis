@@ -9,6 +9,7 @@ This document outlines the voice listening architecture. The system uses a **tra
 - Utterances keep every captured frame, voiced or not, up to 200 ms of the final silence. The utterance limit counts real time.
 - `whisper_language` fixes the language; empty detects it per utterance. Reading is greedy on a CPU and uses `whisper_beam_size` on a card, at temperature 0 only. A CPU uses at most eight threads.
 - With `whisper_adapt`, three sustained slow reads change to a smaller model for the session. After a CUDA failure the CPU takes over and the card is tried again every five minutes, between utterances.
+- With `dxs_game_mode`, a game (`utils/game_watch.py`) moves speech to the `small` model on the processor with at most four threads, frees the memory of the card, lowers the priority of the daemon and skips the early probe. Twenty seconds after the game closes the configured model returns to the card. The light model is fetched while no game is open; without it on disk speech stays on the card.
 - With a full backlog the oldest utterance is dropped, never the latest.
 - The listener tells the desktop `loading`, `ready`, `off` (with a reason), `faint` and `light` through `tell_island("ear")`. The island and the panel never claim to listen while it is off.
 - `utils/voice_timings.py` writes the time of each step, never the words, to `logs/voz-tempos.log` when that folder exists.

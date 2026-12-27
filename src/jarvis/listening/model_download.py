@@ -43,6 +43,16 @@ def _complete_faster_whisper_model(path: str) -> bool:
         return False
 
 
+def local_faster_whisper_model(model_name: str) -> bool:
+    """True when the model is whole on disk. Never downloads."""
+    from faster_whisper.utils import download_model
+
+    try:
+        return _complete_faster_whisper_model(download_model(model_name, local_files_only=True))
+    except Exception:
+        return False
+
+
 def _download_error_category(error: Exception) -> str:
     """Classify structured failures through the Hub's nested cache errors."""
     import errno

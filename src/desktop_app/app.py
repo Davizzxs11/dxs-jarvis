@@ -2442,7 +2442,8 @@ class JarvisSystemTray:
             self.island_helper = IslandHelper(
                 lambda: getattr(self, "notch_window", None), load_settings, get_pc_backend(),
                 busy=lambda: bool(getattr(self, "order_desk", None) is not None and self.order_desk.active),
-                log=self._log_panel_exchange, open_page=self.open_dxs_panel, restart=self._restart_jarvis)
+                log=self._log_panel_exchange, open_page=self.open_dxs_panel, restart=self._restart_jarvis,
+                quit_app=lambda: self.quit_app(skip_diary=True))
         self._apply_island_choices()
         self._maybe_open_with_style()
 

@@ -20,6 +20,8 @@ from .quick_commands import normalise, strip_addressing
 Request = Tuple[str, object]
 
 _SHOW = r"(?:me\s+)?(?:mostra|mostre|abre|abra|ve|quais\s+(?:sao\s+)?|cade|lista|liste|ver)?\s*(?:as\s+|os\s+|a\s+|o\s+)?"
+_ON = r"(?:mostra|mostre|liga|ligue|volta|poe|coloca|quero)\s+(?:com\s+)?(?:a\s+|o\s+)?"
+_OFF = r"(?:esconde|esconda|tira|tire|desliga|desligue|some\s+com)\s+(?:a\s+|o\s+)?"
 _NOTE = re.compile(r"^\s*(?:(?:ei|oi|ok)?\s*jarvis\s*,?\s*)?(?:anota|anote|anotar|toma nota|guarda|guarde)\s*(?:a[ií]\s*|pra mim\s*|isso\s*|a[ií]\s*que\s*|que\s*)*"
                    r"(?P<idea>(?:(?:essa|uma|a)\s+)?id[eé]ia\s*(?:de\s+v[ií]deo\s*)?)?[:,]?\s+(?P<text>\S.+)$", re.IGNORECASE | re.DOTALL)
 _NOTE_KEEP = re.compile(r"^(?:minha|meu|essa playlist|na |no |o arquivo)", re.IGNORECASE)
@@ -41,6 +43,15 @@ _SIMPLE = (
     ("sounds", False, re.compile(r"(?:desliga|desligue|desativa|tira|para\s+com)\s+(?:os\s+|seus\s+)?sons(?:\s+(?:do\s+jarvis|dxs|da\s+ilha))?")),
     ("opening", None, re.compile(r"(?:mostra|toca|passa|ver)\s+(?:a\s+)?abertura(?:\s+(?:da\s+)?dxs)?")),
     ("routines", None, re.compile(_SHOW + r"(?:minhas\s+)?rotinas")),
+    ("big_lyrics", None, re.compile(_SHOW + r"letra(?:\s+da\s+musica)?\s+(?:grande|gigante|(?:em|na)\s+tela\s+(?:cheia|toda|inteira))")),
+    ("dash", None, re.compile(_SHOW + r"(?:painel\s+rapido|central\s+de\s+controle|calendario)")),
+    ("fps_test", None, re.compile(r"(?:faz\s+(?:o\s+|um\s+)?|roda\s+(?:o\s+)?|abre\s+(?:o\s+)?)?teste\s+de\s+fps|testa\s+(?:o\s+|meu\s+)?fps|(?:voce\s+)?(?:ta\s+|esta\s+)?(?:pesando|tirando\s+fps)(?:\s+(?:no|do)\s+(?:meu\s+)?jogo)?")),
+    ("desk", ("dxs_bar", True), re.compile(_ON + r"barra(?:\s+(?:do\s+topo|de\s+cima|dxs|do\s+jarvis))?")),
+    ("desk", ("dxs_bar", False), re.compile(_OFF + r"barra(?:\s+(?:do\s+topo|de\s+cima|dxs|do\s+jarvis))?")),
+    ("desk", ("dxs_dock", True), re.compile(_ON + r"doc(?:k|a)?")),
+    ("desk", ("dxs_dock", False), re.compile(_OFF + r"doc(?:k|a)?")),
+    ("desk", ("dxs_hide_taskbar", False), re.compile(_ON + r"barra\s+(?:de\s+tarefas|do\s+windows)")),
+    ("desk", ("dxs_hide_taskbar", True), re.compile(_OFF + r"barra\s+(?:de\s+tarefas|do\s+windows)")),
 )
 _FORGET = re.compile(r"(?:esquece|esqueca|apaga|apague|remove|exclui|tira)\s+a\s+rotina\s+(?:do\s+|da\s+|de\s+)?(?P<phrase>.+)")
 _NOTES = re.compile(_SHOW + r"(?:minhas\s+)?(?P<kind>anotacoes|notas|ideias)(?:\s+(?:de\s+video\s*)?(?:sobre|de|do|da)?\s*(?P<about>.+))?"
@@ -59,7 +70,10 @@ _CLOTHES = {"automatica": "auto", "fone": "fone", "oculos": "oculos", "capacete"
 # What stays out of the conversation kept for the hosted model.
 _LOCAL_ONLY = {"note", "notes", "note_gone", "wifi", "ip", "teach", "routines", "forget"}
 _ISLAND = {"slow": "Já vou ver o que está puxando.", "broom": "Deixa eu dar uma olhada nas suas pastas.", "colour": "Clica na cor que você quer.",
-           "ocr": "Marca com o mouse o pedaço que tem o texto.", "trophies": "Olha suas conquistas na ilha.", "opening": "Luz, câmera…", "wardrobe": "Olha o guarda-roupa dele.", "tour": "Senta que lá vem. Dura um minutinho."}
+           "ocr": "Marca com o mouse o pedaço que tem o texto.", "trophies": "Olha suas conquistas na ilha.", "opening": "Luz, câmera…", "wardrobe": "Olha o guarda-roupa dele.", "tour": "Senta que lá vem. Dura um minutinho.",
+           "big_lyrics": "Luzes baixas, é com você.", "dash": "Tá na mão.", "fps_test": "Bora medir. Te mostrei os passos na ilha."}
+_DESK = {("dxs_bar", True): "Barra no topo.", ("dxs_bar", False): "Tirei a barra do topo.", ("dxs_dock", True): "O dock tá embaixo.", ("dxs_dock", False): "Tirei o dock.",
+         ("dxs_hide_taskbar", True): "Escondi. Encosta o mouse embaixo que ela aparece.", ("dxs_hide_taskbar", False): "A barra do Windows voltou."}
 
 
 def _original_tail(text: str, plain_tail: str) -> str:
@@ -215,6 +229,10 @@ def run_tool(request: Request, tell: Callable[..., None], save: Callable[[dict],
         save({"dxs_pet": bool(detail)})
         tell("choices")
         return "O Pingo tá aqui." if detail else "O Pingo foi descansar."
+    if what == "desk":
+        save({detail[0]: detail[1]})
+        tell("choices")
+        return _DESK[detail]
     if what == "sounds":
         save({"dxs_sounds": bool(detail)})
         tell("choices")

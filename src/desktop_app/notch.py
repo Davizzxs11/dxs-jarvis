@@ -17,7 +17,7 @@ import math
 import time as _time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import QApplication, QLineEdit, QMenu, QWidget
 from jarvis.activity import JarvisState, get_jarvis_state
 from jarvis.debug import debug_log
 from jarvis.utils.briefing import date_spoken
+from jarvis.utils.game_watch import is_game
 from jarvis.utils.lyrics import LyricBook, line_at
 from jarvis.utils.scenes import theme_for
 from jarvis.utils.video_extras import clock, song_of
@@ -250,6 +251,7 @@ class _VolumeWorker(QThread):
         super().__init__()
         self._stop = False
         self.level: Optional[float] = None
+        self.muted = False
 
     def stop(self) -> None:
         self._stop = True
@@ -265,7 +267,7 @@ class _VolumeWorker(QThread):
                     if read is None:
                         return
                 level, muted, peak = read()
-                self.level = level
+                self.level, self.muted = level, muted
             except Exception as exc:  # the headphones were unplugged: look for the speakers again
                 debug_log(f"volume not read ({type(exc).__name__})", "desktop")
                 read = None
@@ -469,6 +471,7 @@ class NotchWindow(QWidget):
     MODES = ("bar", "voice", "think", "reply", "alert", "panel", "order", "tip", "fps", "volume")
     video_seen = pyqtSignal(object)        # media_sessions.Video or None, at every look
     state_seen = pyqtSignal(object)        # the JarvisState, when it changes
+    volume_seen = pyqtSignal(float, bool)  # level 0 to 1, muted, when it changes
     front_seen = pyqtSignal(str, bool)     # program in front of a full screen ("" otherwise), full screen
 
     def __init__(self, accent: str = "#8b5cf6", hide_in_fullscreen: bool = True,
@@ -551,6 +554,9 @@ class NotchWindow(QWidget):
         self._over_video = False                           # staying over a video in full screen
         self.fps_text = ""                                 # shown alone over a game while there is a number
         self._over_game = False
+        self.game_in_front = False                         # a game covers the screen: read less, less often
+        self._resting = 0                                  # polls left out since
+        self.on_stage = False                              # the words of the song are on the whole screen
         self.live_since: Optional[float] = None            # on the air since (monotonic)
         self._last_song = ""
         self._announce_until = 0.0
@@ -712,6 +718,7 @@ class NotchWindow(QWidget):
         if self._mode() != "volume":
             self._level.value = self._level.target if self._volume_until else level
         self._level.target, self._muted = level, muted
+        self.volume_seen.emit(level, muted)
         self._volume_until = _time.monotonic() + VOLUME_SECONDS
         self.update()
 
@@ -778,6 +785,28 @@ class NotchWindow(QWidget):
 
     def weather_snapshot(self) -> Optional[dict]:
         return dict(self._weather) if self._weather else None
+
+    def volume_snapshot(self) -> Tuple[Optional[float], bool]:
+        """(level 0 to 1 or None when nobody reads it, muted)."""
+        worker = self._volume_worker
+        return (worker.level, worker.muted) if worker is not None else (None, False)
+
+    def song_on_stage(self) -> tuple:
+        """(the song with words to follow or None, its ``Cover``)."""
+        info = self._sung() or self._player_info()
+        return info, self._cover() if info is not None else None
+
+    def song_lines(self) -> Optional[list]:
+        """The words of that song, [] when it has none, None while they are being looked up."""
+        info = self._sung()
+        if info is None or not info.duration_ms:
+            return []
+        found = self._book.known(info.title, info.artist)
+        if found is None:
+            self._ask_lyrics(True)
+            if self._lyric_worker is None or not self._lyric_worker.isRunning():
+                return []  # it could not be reached; tried again a minute later
+        return found
 
     def press_media(self, action: str) -> None:
         from jarvis.utils.windows_pc import PcControlError, get_pc_backend
@@ -957,10 +986,10 @@ class NotchWindow(QWidget):
         return art.lay_out(self._tips[0].text, sans(14), REPLY_W - 82 - 46, 2) if self._tips else []
 
     # ── lyrics ───────────────────────────────────────────────────────
-    def _ask_lyrics(self) -> None:
+    def _ask_lyrics(self, wanted: bool = False) -> None:
         """Look the song up once; a failed connection is tried again a minute later."""
         info = self._sung()
-        if not self.lyrics_on or info is None or not info.playing or not info.duration_ms:
+        if not (wanted or self.lyrics_on) or info is None or not (wanted or info.playing) or not info.duration_ms:
             return
         song, now = (info.title, info.artist), _time.monotonic()
         busy = self._lyric_worker is not None and self._lyric_worker.isRunning()
@@ -1326,7 +1355,7 @@ class NotchWindow(QWidget):
 
     def _follow_beat(self) -> None:
         """The listener runs only while there is a pulse to show."""
-        wanted = self.beat_on and self.isVisible() and self._music_info() is not None
+        wanted = (self.on_stage or self.beat_on and self.isVisible()) and self._music_info() is not None
         running = self._beat_worker is not None and self._beat_worker.isRunning()
         program = (self._video.program if self._shows_video() else "") or "spotify"
         if running and (not wanted or self._beat_worker.program != program):
@@ -1337,12 +1366,13 @@ class NotchWindow(QWidget):
         self._beat = self._beat_worker.value if wanted and running else 0.0
 
     def _follow_volume(self) -> None:
-        if self.volume_on and self._volume_worker is None:
+        wanted = self.volume_on and not self.game_in_front
+        if wanted and self._volume_worker is None:
             self._volume_worker = _VolumeWorker()
             self._volume_worker.moved.connect(self.show_volume)
             self._volume_worker.burst.connect(self.startle)
             self._volume_worker.start()
-        elif not self.volume_on and self._volume_worker is not None:
+        elif not wanted and self._volume_worker is not None:
             self._volume_worker.stop()
             if self._volume_worker.isFinished():
                 self._volume_worker = None
@@ -1432,6 +1462,7 @@ class NotchWindow(QWidget):
                         and self._video.program in front.replace("/", "\\").rsplit("\\", 1)[-1].lower())
         self._over_video = watching
         self._over_game = bool(fullscreen and not watching and self.fps_text and not busy)
+        self.game_in_front = bool(fullscreen and not watching and (not front or is_game(front)))
         self.front_seen.emit("" if watching else front, bool(fullscreen))
         suppress = bool(fullscreen and self.hide_in_fullscreen and not busy and not watching and not self._over_game)
         if suppress != self._suppressed_by_fullscreen:
@@ -1452,10 +1483,16 @@ class NotchWindow(QWidget):
         if name:
             self._last_song = name
 
+    def _rests(self) -> bool:
+        """With a game in front only one look in four is taken."""
+        self._resting = self._resting + 1 if self.game_in_front else 0
+        return self._resting % 4 != 0
+
     # ── the video in the browser ─────────────────────────────────────
     def _poll_video(self) -> None:
         if not self.video_on:
             self._video = None
+        if self._rests() or not self.video_on:
             return
         if self._video_worker is None or not self._video_worker.isRunning():
             self._start_video(None)
@@ -1500,7 +1537,7 @@ class NotchWindow(QWidget):
         self._ask_lyrics()
 
     def _poll_spotify(self) -> None:
-        if self._spotify_worker is not None and self._spotify_worker.isRunning():
+        if self._resting % 4 or self._spotify_worker is not None and self._spotify_worker.isRunning():
             return
         self._spotify_worker = _SpotifyNowWorker()
         self._spotify_worker.done.connect(self._on_spotify)
