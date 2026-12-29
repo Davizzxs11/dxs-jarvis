@@ -4,8 +4,8 @@ The repository root holds ``DXS_VERSION``: the first line is the version
 ("1.2.0"), the next lines are the release notes shown to the user. The app
 compares it with its own copy, asks before updating, then downloads the
 repository archive, copies it over the install folder (keeping the Python
-environment, tools and logs) and restarts through ``ABRIR_DXS_JARVIS.bat``,
-which installs new dependencies when the lock file changed.
+environment, tools and logs) and opens ``scripts/dxs_launch.pyw`` again, which
+has new dependencies installed when the lock file changed.
 """
 
 from __future__ import annotations
@@ -146,26 +146,10 @@ def download_and_apply(root: Path = INSTALL_ROOT, timeout_sec: float = 120.0) ->
         return apply_archive(archive, root)
 
 
-def restart_script(pid: int, launcher: Path) -> str:
-    """cmd script: wait for this process to exit, then start the launcher."""
-    return (
-        "@echo off\r\n"
-        "chcp 65001 >nul\r\n"
-        ":wait\r\n"
-        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul && '
-        "(ping -n 3 127.0.0.1 >nul & goto wait)\r\n"
-        f'start "" "{launcher}"\r\n'
-    )
-
-
 def restart_through_launcher(root: Path = INSTALL_ROOT) -> bool:
-    """Start the launcher once this app process has exited."""
-    launcher = root / "ABRIR_DXS_JARVIS.bat"
-    if sys.platform != "win32" or not launcher.exists():
+    """Start the launcher, which waits for this app process to end before it opens Jarvis."""
+    python, launcher = root / ".venv" / "Scripts" / "pythonw.exe", root / "scripts" / "dxs_launch.pyw"
+    if sys.platform != "win32" or not python.exists() or not launcher.exists():
         return False
-    script = Path(tempfile.gettempdir()) / "dxs-jarvis-restart.cmd"
-    script.write_text(restart_script(os.getpid(), launcher), encoding="utf-8")
-    flags = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
-    subprocess.Popen(["cmd", "/c", str(script)], creationflags=flags, close_fds=True,
-                     cwd=str(root), env=dict(os.environ))
+    subprocess.Popen([str(python), str(launcher), "--espera", str(os.getpid())], close_fds=True, cwd=str(root))
     return True

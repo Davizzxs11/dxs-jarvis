@@ -4,10 +4,10 @@ Seu assistente de voz no PC, baseado no projeto aberto [isair/jarvis](https://gi
 
 ## Como abrir
 
-1. Coloque esta pasta num lugar fixo, por exemplo `Documentos\DXS-Jarvis`.
-2. Dê dois cliques em **ABRIR_DXS_JARVIS.bat**.
-   - Na primeira vez ele instala tudo sozinho (uns 3 GB, de 5 a 15 minutos) e cria o atalho **DXS Jarvis** na Área de Trabalho.
-   - Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**.
+1. Baixe o **[instalador](https://github.com/Davizzxs11/dxs-jarvis/raw/main/DXS%20Jarvis.exe)** e dê dois cliques.
+   - Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**. Aparece porque o programa não tem assinatura paga.
+2. Clique em **Instalar**. Ele baixa uns 3 GB, leva de 5 a 15 minutos, cria o atalho **DXS Jarvis** na Área de Trabalho e abre. Não aparece janela preta nenhuma.
+   - Se o PC não deixar programas assim rodarem, baixe a pasta do projeto e use o **ABRIR_DXS_JARVIS.bat**, que faz a mesma coisa.
 3. Na primeira abertura ele pede a **chave da Groq** (a IA grátis):
    - clique no botão para abrir o site, entre (dá para usar a conta Google), clique em **Create API Key** e copie a chave;
    - cole na janela e clique em **Testar e salvar**.

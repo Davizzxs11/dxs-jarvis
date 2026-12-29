@@ -1,4 +1,4 @@
-1.19.3
-- A ilha fica por cima dos jogos, animada, e o clique passa por ela.
-- Em jogo pesado, fala "some nesse jogo" e ela lembra. "Fica nesse jogo" desfaz.
-- O jogo precisa estar em janela sem bordas.
+1.20.0
+- Acabou a janela preta: abre, atualiza e reabre sem ela.
+- Instalador novo com a cara do Jarvis, com progresso e animacao.
+- O atalho da Area de Trabalho se corrige sozinho.

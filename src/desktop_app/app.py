@@ -2404,6 +2404,9 @@ class JarvisSystemTray:
         self.reminder_watcher.due.connect(self._on_reminder_due)
         # Start once the tray icon exists, so the first alert can notify.
         QTimer.singleShot(3000, self.reminder_watcher.start)
+        from desktop_app.dxs_shortcut import open_without_console
+        from desktop_app.dxs_updater import INSTALL_ROOT
+        threading.Thread(target=open_without_console, args=(INSTALL_ROOT,), daemon=True, name="dxs-atalho").start()
         try:
             from jarvis.config import load_settings
             cfg = load_settings()

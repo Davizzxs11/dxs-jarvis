@@ -1,0 +1,19 @@
+#include <windows.h>
+1 ICON "../../src/desktop_app/desktop_assets/icon_listening.ico"
+1 RT_MANIFEST "instalador.manifest"
+101 RCDATA "../../src/desktop_app/desktop_assets/fonts/DXSSans-Medium.ttf"
+102 RCDATA "../../src/desktop_app/desktop_assets/fonts/DXSSans-SemiBold.ttf"
+103 RCDATA "../../src/desktop_app/desktop_assets/fonts/DXSTight-ExtraBold.ttf"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+BEGIN
+  BLOCK "StringFileInfo" BEGIN BLOCK "041604B0" BEGIN
+    VALUE "CompanyName", "DXS"
+    VALUE "FileDescription", "Instalador do DXS Jarvis"
+    VALUE "ProductName", "DXS Jarvis"
+    VALUE "FileVersion", "1.0"
+    VALUE "LegalCopyright", "DXS"
+  END END
+  BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x416, 1200 END
+END

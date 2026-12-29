@@ -66,13 +66,22 @@ def test_archive_overwrites_code_but_keeps_installed_environment(tmp_path):
     assert written == 3
 
 
-def test_restart_script_waits_for_this_process(tmp_path):
-    from desktop_app.dxs_updater import restart_script
+def test_the_restart_goes_through_no_console(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
 
-    script = restart_script(4321, tmp_path / "ABRIR_DXS_JARVIS.bat")
-    assert '"PID eq 4321"' in script and "goto wait" in script
-    assert script.rstrip().endswith('ABRIR_DXS_JARVIS.bat"')
-    assert "\r\n" in script
+    from desktop_app import dxs_updater
+
+    opened = []
+    monkeypatch.setattr(dxs_updater, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(dxs_updater.subprocess, "Popen", lambda command, **options: opened.append(command))
+    assert not dxs_updater.restart_through_launcher(tmp_path)
+    for name in (".venv/Scripts/pythonw.exe", "scripts/dxs_launch.pyw"):
+        (tmp_path / name).parent.mkdir(parents=True)
+        (tmp_path / name).write_text("", encoding="utf-8")
+    assert dxs_updater.restart_through_launcher(tmp_path)
+    [command] = opened
+    assert command[0].endswith("pythonw.exe") and command[1].endswith("dxs_launch.pyw") and command[2:] == ["--espera", str(os.getpid())]
 
 
 def test_shipped_version_file_is_valid():

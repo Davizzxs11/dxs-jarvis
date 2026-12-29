@@ -8,6 +8,12 @@ REM  DXS Jarvis - abre o assistente.
 REM  Na primeira vez instala tudo sozinho (Python 3.12 e dependencias)
 REM  dentro desta pasta e cria o atalho "DXS Jarvis" na Area de Trabalho.
 REM  Nas proximas vezes so abre.
+REM
+REM  Quem instala e o "DXS Jarvis.exe", sem janela preta. O que esta aqui
+REM  embaixo so roda se ele nao estiver na pasta ou o Windows nao deixar.
+REM
+REM  "exit" sem /b de proposito: aberto pelo comando start, o Windows deixaria
+REM  esta janela na tela depois do fim.
 REM ==================================================================
 
 set "ROOT=%~dp0"
@@ -24,6 +30,8 @@ set "UV_LINK_MODE=copy"
 if exist "%PYW%" if exist "%STAMP%" (
     fc /b "%STAMP%" "%LOCK%" >nul 2>&1 && goto :abrir
 )
+
+if exist "%ROOT%DXS Jarvis.exe" start "" "%ROOT%DXS Jarvis.exe" && exit 0
 
 if exist "%STAMP%" (
     echo.
@@ -72,10 +80,11 @@ copy /y "%LOCK%" "%STAMP%" >nul
 echo  [4/4] Criando o atalho na Area de Trabalho...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'DXS Jarvis.lnk'));" ^
-  "$s.TargetPath = Join-Path $env:ROOT 'ABRIR_DXS_JARVIS.bat';" ^
+  "$s.TargetPath = $env:PYW;" ^
+  "$s.Arguments = [char]34 + (Join-Path $env:ROOT 'scripts\dxs_launch.pyw') + [char]34;" ^
   "$s.WorkingDirectory = $env:ROOT;" ^
   "$s.IconLocation = Join-Path $env:ROOT 'src\desktop_app\desktop_assets\icon_listening.ico';" ^
-  "$s.WindowStyle = 7; $s.Save()"
+  "$s.Save()"
 
 echo.
 echo  Pronto! Da proxima vez use o atalho "DXS Jarvis" da Area de Trabalho.
@@ -83,8 +92,8 @@ echo.
 
 :abrir
 echo  Abrindo o DXS Jarvis...
-start "" "%PYW%" "%ROOT%scripts\dxs_launch.pyw"
-exit /b 0
+start "" "%PYW%" "%ROOT%scripts\dxs_launch.pyw" --sem-conferir
+exit 0
 
 :erro_uv
 echo.
@@ -92,7 +101,7 @@ echo  ERRO: nao consegui baixar o instalador uv.
 echo  Confira a internet e rode este arquivo de novo.
 echo.
 pause
-exit /b 1
+exit 1
 
 :erro
 echo.
@@ -100,4 +109,4 @@ echo  ERRO durante a instalacao. Rode este arquivo de novo;
 echo  ele continua de onde parou. Se repetir, mande um print desta janela.
 echo.
 pause
-exit /b 1
+exit 1
